@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DRAW_MS, drawTimings, excursionGradientOffset, yAxisDomain, yAxisTicks } from "./chartAxis";
+import { bandGradientOffset, DRAW_MS, drawTimings, excursionGradientOffset, yAxisDomain, yAxisTicks } from "./chartAxis";
 
 describe("yAxisDomain", () => {
   it("uses the configured range when every reading fits", () => {
@@ -59,6 +59,26 @@ describe("excursionGradientOffset", () => {
   it("copes with a flat line on the threshold", () => {
     expect(excursionGradientOffset([180, 180], 180)).toBe(0);
     expect(excursionGradientOffset([], 180)).toBe(0);
+  });
+});
+
+describe("bandGradientOffset", () => {
+  it("changes colour where the limit crosses the band", () => {
+    // A band from 220 down to 60: 180 is a quarter of the way down, 80 is seven eighths.
+    expect(bandGradientOffset(220, 60, 180)).toBeCloseTo(0.25, 10);
+    expect(bandGradientOffset(220, 60, 80)).toBeCloseTo(0.875, 10);
+  });
+
+  it("stays on the band's edge when the limit is above or below all of it", () => {
+    expect(bandGradientOffset(150, 100, 180)).toBe(0);
+    expect(bandGradientOffset(150, 100, 80)).toBe(1);
+    expect(bandGradientOffset(260, 200, 180)).toBe(1);
+    expect(bandGradientOffset(70, 60, 80)).toBe(0);
+  });
+
+  it("copes with a band of no height", () => {
+    expect(bandGradientOffset(200, 200, 180)).toBe(1);
+    expect(bandGradientOffset(120, 120, 180)).toBe(0);
   });
 });
 

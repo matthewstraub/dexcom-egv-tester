@@ -31,6 +31,15 @@ export function glucoseBand(value: number): GlucoseBand {
   return "veryHigh";
 }
 
+/** Every band with its name and limits, lowest first. */
+export const GLUCOSE_BANDS: ReadonlyArray<{ band: GlucoseBand; label: string; range: string }> = [
+  { band: "veryLow", label: "Very low", range: `<${GLUCOSE_LIMITS.veryLow}` },
+  { band: "low", label: "Low", range: `${GLUCOSE_LIMITS.veryLow}–${GLUCOSE_LIMITS.low - 1}` },
+  { band: "inRange", label: "In range", range: `${GLUCOSE_LIMITS.low}–${GLUCOSE_LIMITS.high}` },
+  { band: "high", label: "High", range: `${GLUCOSE_LIMITS.high + 1}–${GLUCOSE_LIMITS.veryHigh}` },
+  { band: "veryHigh", label: "Very high", range: `>${GLUCOSE_LIMITS.veryHigh}` },
+];
+
 const RED = "oklch(0.65 0.25 25)";
 const GREEN = "oklch(0.72 0.15 145)";
 const AMBER = "oklch(0.75 0.15 60)";

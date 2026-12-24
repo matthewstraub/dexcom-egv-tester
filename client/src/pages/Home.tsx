@@ -7,11 +7,15 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { trpc } from "@/lib/trpc";
 import { EgvChart } from "@/components/EgvChart";
+import { AverageDayChart } from "@/components/AverageDayChart";
+import { GlucoseStatsTable, STATS_TABLE_HEIGHT, type StatsGrouping } from "@/components/GlucoseStatsTable";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { LiveGlucoseCard } from "@/components/LiveGlucoseCard";
 import { ChartRangeControl } from "@/components/ChartRangeControl";
 import { GlucoseSummaryCard } from "@/components/GlucoseSummaryCard";
 import { GLUCOSE_LIMITS, parseUtc } from "@/lib/glucose";
 import { summarizeGlucose } from "@/lib/glucoseStats";
+import { PROFILE_MIN_DAYS } from "@/lib/dayProfile";
 import { mergeLiveReadings } from "@/lib/mergeLiveReadings";
 import { DEFAULT_WINDOW_HOURS, MAX_WINDOW_DAYS, RANGE_PRESETS, hoursBefore, lastHoursWindow } from "@/lib/queryWindow";
 import { JsonViewer } from "@/components/JsonViewer";
@@ -46,39 +50,63 @@ const TREND_MAP: Record<string, { arrow: string; range: string }> = {
 const TAB_TRIGGER_CLS =
   "font-mono text-xs data-[state=active]:bg-card h-auto min-h-8 w-full whitespace-normal py-1.5 leading-tight sm:h-[calc(100%-1px)] sm:w-auto sm:whitespace-nowrap sm:py-1";
 
+/** The ways to look at the fetched readings. One card shows one at a time, starting with the timeline. */
+type DataView = "timeline" | "average" | "stats";
+const DATA_VIEWS: ReadonlyArray<{ value: DataView; label: string }> = [
+  { value: "timeline", label: "Timeline" },
+  { value: "average", label: "Average day" },
+  { value: "stats", label: "Statistics" },
+];
+const STATS_GROUPINGS: ReadonlyArray<{ value: StatsGrouping; label: string }> = [
+  { value: "hour", label: "By hour" },
+  { value: "weekday", label: "By weekday" },
+];
+
+/** Height of the lines below each view: its legend, which wraps to more rows on smaller screens, and the average day's note. */
+const BELOW_VIEW: Record<DataView, string> = {
+  timeline: "min-h-15 sm:min-h-9.5 lg:min-h-0",
+  average: "min-h-24.5 sm:min-h-15.25 lg:min-h-9.75",
+  stats: "min-h-15 sm:min-h-9.5 md:min-h-0",
+};
+
 /**
- * Placeholder shown while an EGV query is in flight.
+ * Placeholder shown in the selected view while an EGV query is in flight.
  *
- * Reserves the chart's exact height (h-80) so the page does not jump when the
- * real chart lands, plus the three rows its legend wraps to on a phone, where
- * the summary sits below it. Both animations here are opacity/transform only —
- * animate-pulse and animate-spin run on the compositor, so they keep moving
- * through the main-thread work of rendering several thousand points, which is
- * precisely the stretch a JS-driven indicator would freeze for.
+ * Reserves the view's height so the page does not jump when it lands: h-80
+ * for a chart, the full table for the statistics, and the lines below them,
+ * which the summary follows on a phone and the raw response on wider screens.
+ * Both animations here are opacity/transform only — animate-pulse and
+ * animate-spin run on the compositor, so they keep moving through the
+ * main-thread work of rendering several thousand points, which is precisely
+ * the stretch a JS-driven indicator would freeze for.
  */
-function EgvChartSkeleton({ days, showRangeControl }: { days: number | null; showRangeControl: boolean }) {
+function DataViewSkeleton({ view, statsBy, days }: { view: DataView; statsBy: StatsGrouping; days: number | null }) {
   const label = days === null ? null : days >= 1 ? String(Math.round(days)) : days.toFixed(1);
   return (
-    <Card className="bg-card border-border">
-      <CardHeader>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="text-base text-muted-foreground">Glucose Timeline</CardTitle>
-          {showRangeControl && <Skeleton className="h-8 w-24 shrink-0 rounded-md" />}
-        </div>
-      </CardHeader>
-      <CardContent>
-        <Skeleton className="w-full h-80 rounded-md" />
-        <div className="flex min-h-15 flex-wrap content-start items-center gap-x-2 gap-y-1 mt-4 text-xs font-mono text-muted-foreground sm:min-h-0">
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-          <span>
-            Fetching{label ? <> <span className="text-foreground">{label} days</span> of</> : null} EGV data{"\u2026"}
-          </span>
-          {days !== null && days > 7 && (
-            <span className="text-[10px]">(large ranges can take a few seconds)</span>
-          )}
-        </div>
-      </CardContent>
-    </Card>
+    <>
+      <Skeleton className="w-full h-80 rounded-md" style={view === "stats" ? { height: STATS_TABLE_HEIGHT[statsBy] } : undefined} />
+      <div className={"flex flex-wrap content-start items-center gap-x-2 gap-y-1 mt-4 text-xs font-mono text-muted-foreground " + BELOW_VIEW[view]}>
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+        <span>
+          Fetching{label ? <> <span className="text-foreground">{label} days</span> of</> : null} EGV data{"\u2026"}
+        </span>
+        {days !== null && days > 7 && (
+          <span className="text-[10px]">(large ranges can take a few seconds)</span>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** Shown instead of the average day and the statistics when the range is too short to compare days. */
+function NeedsMoreDays({ onLoad, disabled }: { onLoad: () => void; disabled: boolean }) {
+  return (
+    <div className="flex h-80 flex-col items-center justify-center gap-3 text-center">
+      <p className="max-w-md text-sm text-muted-foreground">
+        The average day and the statistics compare days with each other, so they need a range of at least {PROFILE_MIN_DAYS} days.
+      </p>
+      <Button variant="outline" size="sm" className="font-mono text-xs" onClick={onLoad} disabled={disabled}>Load 14 days</Button>
+    </div>
   );
 }
 
@@ -241,6 +269,8 @@ export default function Home() {
   const [queryEnabled, setQueryEnabled] = useState(false);
   const [dexcomEnv, setDexcomEnv] = useState<DexcomEnv>("production");
   const [timezone, setTimezone] = useState<TimezoneMode>("local");
+  const [view, setView] = useState<DataView>("timeline");
+  const [statsBy, setStatsBy] = useState<StatsGrouping>("hour");
 
   const localAbbr = getLocalTimezoneAbbr();
   const localName = getLocalTimezoneName();
@@ -457,7 +487,10 @@ export default function Home() {
   };
 
   const handleExportChart = async () => {
+    // Exports the chart on screen; the statistics, and a range too short for the average day, have none.
+    if (!chartRef.current) { toast.error("There's no chart to export in this view"); return; }
     const meta: ChartExportMeta = {
+      title: view === "average" ? "Average Day" : "Glucose Timeline",
       startDate: apiStartDate,
       endDate: apiEndDate,
       timezone,
@@ -509,6 +542,8 @@ export default function Home() {
         return isNaN(diff) ? null : diff;
       })()
     : null;
+
+  const comparesDays = rangeDays !== null && rangeDays >= PROFILE_MIN_DAYS;
 
   return (
     <div className="min-h-screen bg-background">
@@ -775,24 +810,33 @@ export default function Home() {
               // The summary leads, except on a phone: there it fills a screen by
               // itself, so the chart goes first.
               <div className="flex flex-col-reverse gap-6 sm:flex-col">
-                {egvQuery.isFetching ? (
-                  <>
-                    <GlucoseSummaryCard summary={null} />
-                    <EgvChartSkeleton days={rangeDays} showRangeControl={isAdmin} />
-                  </>
-                ) : (
-                  <>
-                    {summary && <GlucoseSummaryCard summary={summary} />}
-                    <Card className="bg-card border-border">
-                      <CardHeader>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <CardTitle className="text-base">Glucose Timeline <span className="text-xs font-mono text-muted-foreground ml-2">({tzLabel})</span></CardTitle>
-                          {isAdmin && <ChartRangeControl range={chartRange} />}
-                        </div>
-                      </CardHeader>
-                      <CardContent>
+                {egvQuery.isFetching ? <GlucoseSummaryCard summary={null} /> : summary && <GlucoseSummaryCard summary={summary} />}
+                <Card className="bg-card border-border">
+                  <CardHeader>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <SegmentedControl label="View" value={view} options={DATA_VIEWS} onChange={setView} />
+                        <span className="text-xs font-mono text-muted-foreground max-sm:hidden">({tzLabel})</span>
+                      </div>
+                      {view === "stats"
+                        ? comparesDays && <SegmentedControl label="Group by" value={statsBy} options={STATS_GROUPINGS} onChange={setStatsBy} />
+                        : isAdmin && <ChartRangeControl range={chartRange} />}
+                    </div>
+                  </CardHeader>
+                  <CardContent>
+                    {view !== "timeline" && !comparesDays ? (
+                      <NeedsMoreDays onLoad={() => handlePreset(14 * 24)} disabled={egvQuery.isFetching} />
+                    ) : egvQuery.isFetching ? (
+                      <DataViewSkeleton view={view} statsBy={statsBy} days={rangeDays} />
+                    ) : view === "average" ? (
+                      <AverageDayChart ref={chartRef} records={egvRecords!} timezone={timezone} yRange={chartRange} days={rangeDays!} />
+                    ) : view === "stats" ? (
+                      <GlucoseStatsTable records={egvRecords!} timezone={timezone} by={statsBy} />
+                    ) : (
+                      <>
                         <EgvChart ref={chartRef} records={egvRecords!} timezone={timezone} yRange={chartRange} />
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-4 text-xs font-mono text-muted-foreground">
+                        {/* Same height as the placeholder's, with or without the live entry. */}
+                        <div className={"flex flex-wrap content-start items-center gap-x-4 gap-y-1.5 mt-4 text-xs font-mono text-muted-foreground " + BELOW_VIEW.timeline}>
                           <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 shrink-0 bg-[oklch(0.75_0.15_60)]" /><span>{GLUCOSE_LIMITS.low} / {GLUCOSE_LIMITS.high} mg/dL thresholds</span></div>
                           <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.72_0.15_145)] opacity-10 rounded-sm" /><span>Target range</span></div>
                           <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.75_0.15_60)] opacity-40 rounded-sm" /><span>Above {GLUCOSE_LIMITS.high}</span></div>
@@ -801,19 +845,19 @@ export default function Home() {
                             <div className="flex items-center gap-1.5"><div className="w-4 shrink-0 border-t-2 border-dashed border-[oklch(0.72_0.15_180)]" /><span>Live (Dexcom Share)</span></div>
                           )}
                         </div>
-                        {merge?.status === "mismatch" && (
-                          <div className="flex items-start gap-2 mt-3 px-3 py-2 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs font-mono text-amber-400">
-                            <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                            <span>
-                              Live readings weren't added: where both sources overlap they disagree (typical difference {Math.round(merge.medianDiff ?? 0)} mg/dL).
-                              The Dexcom Share login may belong to a different account than the one connected here.
-                            </span>
-                          </div>
-                        )}
-                      </CardContent>
-                    </Card>
-                  </>
-                )}
+                      </>
+                    )}
+                    {merge?.status === "mismatch" && (
+                      <div className="flex items-start gap-2 mt-3 px-3 py-2 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs font-mono text-amber-400">
+                        <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          Live readings weren't added: where both sources overlap they disagree (typical difference {Math.round(merge.medianDiff ?? 0)} mg/dL).
+                          The Dexcom Share login may belong to a different account than the one connected here.
+                        </span>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
               </div>
             )}
 

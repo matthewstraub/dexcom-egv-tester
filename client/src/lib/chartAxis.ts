@@ -50,6 +50,17 @@ export function excursionGradientOffset(values: number[], threshold: number): nu
   return top === bottom ? 0 : (top - threshold) / (top - bottom);
 }
 
+/**
+ * Where a filled band should change colour at a limit, as a fraction of the
+ * band's height from its top (0) to its bottom (1). Like the excursion fill,
+ * but the band floats: it needn't touch the limit, so a limit above or below
+ * the whole band lands on its edge.
+ */
+export function bandGradientOffset(top: number, bottom: number, limit: number): number {
+  if (top === bottom) return top > limit ? 1 : 0;
+  return Math.min(1, Math.max(0, (top - limit) / (top - bottom)));
+}
+
 /** How long the chart takes to draw in, end to end. */
 export const DRAW_MS = 1500;
 
