@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.11  
+**Version**: 2.12  
 **Last Updated**: December 24, 2026
 
 ---
@@ -256,6 +256,8 @@ A UTC/Local toggle in the header controls how all dates and times are displayed 
 
 **Quick ranges**: buttons above the date inputs fetch the last 24 hours or the last 3, 7, 14 or 30 days in one click (`RANGE_PRESETS` in `client/src/lib/queryWindow.ts`). Thirty days is the most Dexcom allows per request. In Production each range ends now; in Sandbox, whose data isn't live, it ends at the newest reading. Editing a date clears the selection and labels the range "custom dates". What Fetch does while a quick range is selected is covered under "Default range" in §7.7.
 
+**Fetching again**: Fetch and the quick ranges always send a request, even for the window already on the page, so pressing one again retries after an error or picks up readings that have synced since. React Query fetches by itself only when the window changes or the query is switched on, so for an unchanged window `runQuery` (in `client/src/pages/Home.tsx`) calls `refetch()`. It must not do that when the dates are changing: until the next render the query still holds the old window, and would fetch that one. The last error is hidden while a new attempt runs. If the attempt fails, any readings already loaded for that window stay on the page, below the error.
+
 **Summary**: a card describing the fetched range. It is computed in the browser from the records already on the page, live readings included (`summarizeGlucose` in `client/src/lib/glucoseStats.ts`), so it makes no extra requests.
 
 | Number | How it's worked out | Goal shown |
@@ -342,7 +344,7 @@ In Production, with the Share variables set (§3.4), two things change.
 
 Live points are drawn as a dashed line continuing from the last official point, and their tooltip says "Live · Dexcom Share". The record badge ("36 records · 12 live"), the summary, the CSV export and the PNG header include them; the JSON export and the raw-response viewer remain the untouched official response.
 
-**Default range.** In Production the date inputs default to the last 24 hours, ending at the current minute (`lastHoursWindow` in `client/src/lib/queryWindow.ts`). While that or another quick range (§7.3) is selected, Fetch re-measures it from the moment it's clicked, so a page left open still fetches the true last 24 hours. Edited dates are left alone, and switching environment goes back to 24 hours. Sandbox data isn't live, so there the default is the last 24 hours of its data, applied once its data range arrives. The "Available range" line notes how far live data reaches.
+**Default range.** In Production the date inputs default to the last 24 hours, ending at the current minute (`lastHoursWindow` in `client/src/lib/queryWindow.ts`). While that or another quick range (§7.3) is selected, Fetch re-measures it from the moment it's clicked, so a page left open still fetches the true last 24 hours. The window ends at the current minute, so pressing Fetch twice within a minute asks for the same window again (§7.3). Edited dates are left alone, and switching environment goes back to 24 hours. Sandbox data isn't live, so there the default is the last 24 hours of its data, applied once its data range arrives. The "Available range" line notes how far live data reaches.
 
 ### 7.8 Sign-in and Roles
 

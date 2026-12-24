@@ -391,7 +391,7 @@ export default function Home() {
     } catch { toast.error("Failed to initiate Dexcom connection"); }
   };
 
-  /** Check a window from the date inputs and, if it's valid, fetch it. */
+  /** Check a window from the date inputs and, if it's valid, fetch it, even when it's the one already on the page. */
   const runQuery = (startInput: string, endInput: string) => {
     if (!startInput || !endInput) { toast.error("Please enter both start and end dates"); return; }
     const utcStart = inputToApiDate(startInput, timezone);
@@ -402,7 +402,16 @@ export default function Home() {
     if (start >= end) { toast.error("Start date must be before end date"); return; }
     const diffDays = (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24);
     if (diffDays > MAX_WINDOW_DAYS) { toast.error(`Date range is ${diffDays.toFixed(1)} days. Dexcom API maximum is ${MAX_WINDOW_DAYS} days.`); return; }
-    setQueryEnabled(true);
+    // React Query fetches by itself only when the window changes or the query is
+    // switched on. Asking for the same window again changes neither, so it takes
+    // a refetch. Never when the dates are changing: until the next render the
+    // query still holds the old window, and would fetch that one.
+    if (queryEnabled && utcStart === apiStartDate && utcEnd === apiEndDate) {
+      // cancelRefetch: false makes two quick presses share one request.
+      void egvQuery.refetch({ cancelRefetch: false });
+    } else {
+      setQueryEnabled(true);
+    }
   };
 
   const handleFetchEgvs = () => {
@@ -757,7 +766,8 @@ export default function Home() {
               </CardContent>
             </Card>
 
-            {egvQuery.error && (
+            {/* Hidden while trying again: if an earlier fetch of these dates worked, the query keeps its last error until the new one ends. */}
+            {egvQuery.error && !egvQuery.isFetching && (
               <Card className="bg-card border-destructive/50"><CardContent className="pt-6"><div className="flex items-start gap-3"><XCircle className="h-5 w-5 text-destructive shrink-0 mt-0.5" /><div><p className="text-sm font-medium text-destructive">API Error</p><p className="text-xs font-mono text-muted-foreground mt-1">{egvQuery.error.message}</p></div></div></CardContent></Card>
             )}
 
