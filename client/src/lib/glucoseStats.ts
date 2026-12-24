@@ -17,19 +17,31 @@ export const GLUCOSE_GOALS = { meanBelow: 154, gmiBelow: 7, cvAtMost: 36, active
 
 const DAY_MS = 86_400_000;
 
-export interface GlucoseSummary {
+/** The parts of a reading the statistics use. */
+export interface GlucoseRecord {
+  systemTime: string;
+  value: number | null;
+}
+
+/** Statistics for any group of readings: a whole range, or one hour or weekday of it. */
+export interface ValueStats {
   /** Readings with a value. */
   count: number;
   /** mg/dL */
   mean: number;
   /** Population standard deviation, mg/dL. */
   sd: number;
+  min: number;
+  max: number;
+  /** Share of readings in each band, 0–1. */
+  bands: Record<GlucoseBand, number>;
+}
+
+export interface GlucoseSummary extends ValueStats {
   /** Coefficient of variation, %. */
   cv: number;
   /** Glucose Management Indicator (an estimated A1C), %; null when the window is under GMI_MIN_DAYS. */
   gmi: number | null;
-  /** Share of readings in each band, 0–1. */
-  bands: Record<GlucoseBand, number>;
   /**
    * Readings received as a % of those expected every 5 minutes, from the
    * window start to the newest reading. Time after the newest reading isn't
@@ -47,34 +59,50 @@ export function gmiFromMean(mean: number): number {
   return 3.31 + 0.02392 * mean;
 }
 
-export function summarizeGlucose(
-  records: ReadonlyArray<{ systemTime: string; value: number | null }>,
-  window: { start: string; end: string }
-): GlucoseSummary | null {
-  const values: number[] = [];
-  const times: number[] = [];
-  for (const r of records) {
-    const v = r.value;
-    const t = parseUtc(r.systemTime);
-    if (typeof v !== "number" || !Number.isFinite(v) || !Number.isFinite(t)) continue;
-    values.push(v);
-    times.push(t);
+/** The readings that have both a time and a value. */
+export function usableReadings(records: ReadonlyArray<GlucoseRecord>): Array<{ time: number; value: number }> {
+  const readings: Array<{ time: number; value: number }> = [];
+  for (const { systemTime, value } of records) {
+    const time = parseUtc(systemTime);
+    if (typeof value === "number" && Number.isFinite(value) && Number.isFinite(time)) readings.push({ time, value });
   }
+  return readings;
+}
+
+/** Statistics for a group of readings; null when there are none. */
+export function valueStats(values: readonly number[]): ValueStats | null {
   const n = values.length;
   if (n === 0) return null;
 
   let sum = 0;
-  for (const v of values) sum += v;
+  let min = Infinity;
+  let max = -Infinity;
+  const counts: Record<GlucoseBand, number> = { veryLow: 0, low: 0, inRange: 0, high: 0, veryHigh: 0 };
+  for (const v of values) {
+    sum += v;
+    if (v < min) min = v;
+    if (v > max) max = v;
+    counts[glucoseBand(v)]++;
+  }
   const mean = sum / n;
   let squares = 0;
   for (const v of values) squares += (v - mean) ** 2;
-  const sd = Math.sqrt(squares / n);
-
-  const counts: Record<GlucoseBand, number> = { veryLow: 0, low: 0, inRange: 0, high: 0, veryHigh: 0 };
-  for (const v of values) counts[glucoseBand(v)]++;
   const bands = Object.fromEntries(
     Object.entries(counts).map(([band, c]) => [band, c / n])
   ) as Record<GlucoseBand, number>;
+
+  return { count: n, mean, sd: Math.sqrt(squares / n), min, max, bands };
+}
+
+export function summarizeGlucose(
+  records: ReadonlyArray<GlucoseRecord>,
+  window: { start: string; end: string }
+): GlucoseSummary | null {
+  const readings = usableReadings(records);
+  const stats = valueStats(readings.map((r) => r.value));
+  if (!stats) return null;
+  const { count: n, mean, sd } = stats;
+  const times = readings.map((r) => r.time);
 
   const startMs = parseUtc(window.start);
   const endMs = parseUtc(window.end);
@@ -95,12 +123,9 @@ export function summarizeGlucose(
   const activePct = Math.min(100, (n / expected) * 100);
 
   return {
-    count: n,
-    mean,
-    sd,
+    ...stats,
     cv: mean > 0 ? (sd / mean) * 100 : 0,
     gmi: windowMs >= GMI_MIN_DAYS * DAY_MS ? gmiFromMean(mean) : null,
-    bands,
     activePct,
     longestGapMs,
     windowMs,

@@ -58,6 +58,33 @@ export function formatTime(date: Date | string | number, mode: TimezoneMode): st
 }
 
 /**
+ * Format a time of day given as minutes after midnight, with no date:
+ * "2:15 PM", or "14:15" in UTC mode. 1440 reads as midnight.
+ */
+export function formatTimeOfDay(minute: number, mode: TimezoneMode): string {
+  const h = Math.floor(minute / 60) % 24;
+  const m = Math.floor(minute % 60);
+  if (mode === "utc") return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  // Any date without a clock change will do; only the time is shown.
+  return new Date(2026, 0, 15, h, m).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+/**
+ * Format a whole hour of the day: "2 PM", or "14:00" in UTC mode.
+ */
+export function formatHour(hour: number, mode: TimezoneMode): string {
+  if (mode === "utc") return formatTimeOfDay(hour * 60, mode);
+  return new Date(2026, 0, 15, hour % 24).toLocaleTimeString([], { hour: "numeric" });
+}
+
+/**
+ * A weekday's name, where 0 is Sunday.
+ */
+export function formatWeekday(day: number, width: "long" | "short" = "long"): string {
+  return new Date(2026, 0, 4 + day).toLocaleDateString([], { weekday: width }); // 4 January 2026 is a Sunday
+}
+
+/**
  * Format a Date or ISO string as a short date+time for chart axes (multi-day view).
  * Returns "MM/DD HH:MM" format.
  */

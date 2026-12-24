@@ -1,21 +1,10 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BAND_COLORS, GLUCOSE_LIMITS, getGlucoseColor, type GlucoseBand } from "@/lib/glucose";
+import { BAND_COLORS, GLUCOSE_BANDS as BANDS, GLUCOSE_LIMITS as L, getGlucoseColor } from "@/lib/glucose";
 import {
   bandTime, formatActivePct, formatDuration, formatShare, GLUCOSE_GOALS, GMI_MIN_DAYS, READING_INTERVAL_MS,
   type GlucoseSummary,
 } from "@/lib/glucoseStats";
-
-const L = GLUCOSE_LIMITS;
-
-/** Lowest to highest, left to right. */
-const BANDS: Array<{ band: GlucoseBand; label: string; range: string }> = [
-  { band: "veryLow", label: "Very low", range: `<${L.veryLow}` },
-  { band: "low", label: "Low", range: `${L.veryLow}–${L.low - 1}` },
-  { band: "inRange", label: "In range", range: `${L.low}–${L.high}` },
-  { band: "high", label: "High", range: `${L.high + 1}–${L.veryHigh}` },
-  { band: "veryHigh", label: "Very high", range: `>${L.veryHigh}` },
-];
 
 /** "24 hours", "3 days", "2.5 days". */
 function describeWindow(ms: number): string {

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { chartHeaderText, type ChartExportMeta } from "./export";
 
 const meta: ChartExportMeta = {
+  title: "Glucose Timeline",
   // As the date inputs produce them: UTC, with no "Z".
   startDate: "2026-10-13T00:41:00",
   endDate: "2026-10-14T00:41:00",
@@ -37,6 +38,7 @@ describe("chartHeaderText", () => {
     expect(text.stats).toBe("Range: 1.0 days  ·  288 records (12 live)  ·  Production");
     expect(text.avg).toBe("Avg: 132 mg/dL");
     expect(text.title).toBe("Glucose Timeline (UTC)");
+    expect(chartHeaderText({ ...meta, title: "Average Day" }).title).toBe("Average Day (UTC)");
     expect(chartHeaderText({ ...meta, endDate: "2026-10-13T03:41:00", liveCount: 0, avgGlucose: null }).stats).toBe(
       "Range: 3.0 hours  ·  288 records  ·  Production"
     );

@@ -116,6 +116,8 @@ export function exportJson(data: unknown, env: string) {
 }
 
 export interface ChartExportMeta {
+  /** The chart's name, as in "Glucose Timeline". */
+  title: string;
   startDate: string;
   endDate: string;
   timezone: TimezoneMode;
@@ -139,7 +141,7 @@ export function chartHeaderText(meta: ChartExportMeta) {
   const rangeLabel = diffDays < 1 ? `${(diffDays * 24).toFixed(1)} hours` : `${diffDays.toFixed(1)} days`;
   const tzLabel = meta.timezone === "utc" ? "UTC" : getLocalTimezoneAbbr();
   return {
-    title: `Glucose Timeline (${tzLabel})`,
+    title: `${meta.title} (${tzLabel})`,
     avg: meta.avgGlucose !== null ? `Avg: ${Math.round(meta.avgGlucose)} mg/dL` : null,
     window: `${formatDateTime(start, meta.timezone)}  \u2192  ${formatDateTime(end, meta.timezone)}`,
     stats: `Range: ${rangeLabel}  \u00B7  ${meta.recordCount.toLocaleString()} records${meta.liveCount ? ` (${meta.liveCount} live)` : ""}  \u00B7  ${meta.env === "production" ? "Production" : "Sandbox"}`,

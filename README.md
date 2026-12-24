@@ -12,11 +12,12 @@ The whole site sits behind a password. A **viewer** password opens the EGV Data 
 - **EGV queries** with one-click ranges from 24 hours to 30 days, and a date-range picker that defaults to the last 24 hours, validated against Dexcom's 30-day-per-request cap.
 - **Summary of the fetched range** — average, GMI (an estimated A1C), standard deviation, variability and sensor coverage, with the usual clinical goals beside them, and a five-band time-in-range bar.
 - **Glucose timeline chart** with a vertical range admins can set for everyone, target-range shading, low/high/urgent-low thresholds, highs and lows filled in, and trend arrows and rate-of-change on hover.
+- **Average day and statistics** in the same card, for ranges of 3 days or more — every day laid over one 24-hour clock, with the median and shaded bands for how much it varies, and time in range, average and spread by hour or weekday.
 - **UTC / local timezone toggle** applied consistently across inputs, axis labels, tooltips and exports. Dates are always converted to UTC before hitting the API.
 - **Raw response viewer** with syntax highlighting, so you can see exactly what Dexcom returned.
 - **Live current glucose (Production, optional)** — the official API runs an hour behind. With Dexcom Share credentials configured, a card above the tabs shows the latest reading, its trend and its age, refreshed every minute, and queries that run up to the present are extended with Share readings, drawn dashed. Share is unofficial; see [DOCUMENTATION.md §3.4](DOCUMENTATION.md#34-dexcom-share-optional).
 - **Sign-in with two roles** — viewer and admin passwords, signed session cookies, and a limit on failed attempts, all enforced on the server for every page and API call. HTTPS is enforced with an HSTS header.
-- **Exports** — CSV (with a `source` column marking live readings), raw JSON, and a PNG of the chart with a metadata header.
+- **Exports** — CSV (with a `source` column marking live readings), raw JSON, and a PNG of the chart on screen with a metadata header.
 
 ---
 
@@ -78,8 +79,8 @@ Without a `DATABASE_URL` the app still boots, but the EGV Data tab stays disable
 ```
 client/src/
   pages/            Home (tabs), NotFound
-  components/       EgvChart, GlucoseSummaryCard, LiveGlucoseCard, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
-  lib/              timezone, export, glucose, glucoseStats, mergeLiveReadings, chartAxis, queryWindow, trpc
+  components/       EgvChart, AverageDayChart, GlucoseStatsTable, GlucoseSummaryCard, LiveGlucoseCard, SegmentedControl, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
+  lib/              timezone, export, glucose, glucoseStats, dayProfile, mergeLiveReadings, chartAxis, queryWindow, trpc
 server/
   dexcom.ts         Dexcom service layer: tokens, refresh, API calls
   dexcomShare.ts    Dexcom Share client for live readings
