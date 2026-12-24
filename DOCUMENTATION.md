@@ -1,7 +1,7 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.8  
-**Last Updated**: November 8, 2026
+**Version**: 2.9  
+**Last Updated**: December 24, 2026
 
 ---
 
@@ -386,7 +386,7 @@ You can register multiple redirect URIs in the Dexcom developer portal simultane
 | **Data fetching** | TanStack React Query | 5.90 | Server state management, caching, and refetching |
 | **Routing** | Wouter | 3.7 | Lightweight client-side routing |
 | **Backend framework** | Express | 4.22 | HTTP server and middleware |
-| **HTTP client** | Axios | 1.20 | Server-side HTTP requests to Dexcom API |
+| **HTTP client** | Axios | 1.22 | Server-side HTTP requests to Dexcom API |
 | **ORM** | Drizzle ORM | 0.45 | Type-safe database queries and schema management |
 | **Database driver** | mysql2 | 3.24 | MySQL/TiDB connection driver |
 | **Schema validation** | Zod | 4.6 | Input validation for tRPC procedures |
