@@ -504,7 +504,9 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-50">
-        <div className="container flex flex-wrap items-center justify-between gap-y-2 py-2 sm:h-14 sm:flex-nowrap sm:py-0">
+        {/* One row from lg, wrapped below it. For an admin, one row needs about
+            860px, and `container` is no wider than 768px until lg. */}
+        <div className="container flex flex-wrap items-center justify-between gap-y-2 py-2 lg:h-14 lg:flex-nowrap lg:py-0">
           <div className="flex min-w-0 items-center gap-3">
             <div className="w-8 h-8 shrink-0 rounded-md bg-primary/10 flex items-center justify-center">
               <Terminal className="h-4 w-4 text-primary" />
@@ -514,11 +516,11 @@ export default function Home() {
               <p className="text-[10px] font-mono text-muted-foreground truncate">{baseUrl.replace("https://", "")}</p>
             </div>
           </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap sm:gap-3">
+          <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap lg:gap-3">
             <TimezoneToggle timezone={timezone} onChange={handleTimezoneChange} />
-            <Separator orientation="vertical" className="h-6 hidden sm:block" />
+            <Separator orientation="vertical" className="h-6 hidden lg:block" />
             <EnvToggle env={dexcomEnv} onChange={handleEnvChange} />
-            <Separator orientation="vertical" className="h-6 hidden sm:block" />
+            <Separator orientation="vertical" className="h-6 hidden lg:block" />
             <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 rounded-md bg-secondary/50 border border-border">
               {dexcomStatus.data?.connected ? (
                 <><Circle className="h-2 w-2 shrink-0 fill-green-400 text-green-400" /><span className="text-xs font-mono text-green-400 whitespace-nowrap">Connected</span></>
@@ -528,10 +530,10 @@ export default function Home() {
             </div>
             {me.data?.signInRequired && (
               <>
-                <Separator orientation="vertical" className="h-6 hidden sm:block" />
+                <Separator orientation="vertical" className="h-6 hidden lg:block" />
                 {isAdmin && <Badge variant="secondary" className="font-mono text-[10px] bg-primary/10 text-primary border-primary/20">Admin</Badge>}
                 <Button variant="ghost" size="sm" onClick={() => signOut.mutate()} disabled={signOut.isPending} aria-label="Sign out" className="h-8 px-2 text-xs font-mono text-muted-foreground hover:text-foreground">
-                  <LogOut className="h-3.5 w-3.5 sm:mr-1.5" /><span className="hidden sm:inline">Sign out</span>
+                  <LogOut className="h-3.5 w-3.5 md:mr-1.5" /><span className="hidden md:inline">Sign out</span>
                 </Button>
               </>
             )}

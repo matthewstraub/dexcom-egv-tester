@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.10  
+**Version**: 2.11  
 **Last Updated**: December 24, 2026
 
 ---
@@ -241,6 +241,8 @@ The table below maps each significant file to its responsibility in the applicat
 ---
 
 ## 7. Frontend Features
+
+**Top bar**: on screens 1024px and wider, the title, toggles, connection badge and sign-out button share one row. On narrower screens the controls wrap below the title, so the bar never makes the page scroll sideways. One row needs about 860px for an admin with "Disconnected" showing, and about 900px with the longest timezone labels, but the page's `container` is no wider than 768px until the screen reaches 1024px, so a one-row layout at any breakpoint below `lg` would overflow.
 
 ### 7.1 Environment Toggle
 
