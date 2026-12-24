@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DRAW_MS, drawTimings, yAxisDomain, yAxisTicks } from "./chartAxis";
+import { DRAW_MS, drawTimings, excursionGradientOffset, yAxisDomain, yAxisTicks } from "./chartAxis";
 
 describe("yAxisDomain", () => {
   it("uses the configured range when every reading fits", () => {
@@ -35,6 +35,33 @@ describe("yAxisTicks", () => {
   });
 });
 
+describe("excursionGradientOffset", () => {
+  it("switches where the threshold falls between the extremes", () => {
+    // Area for highs spans 260 (top) to 160 (bottom); 180 is 80% of the way down.
+    expect(excursionGradientOffset([160, 220, 260], 180)).toBeCloseTo(0.8, 10);
+    // Area for lows spans 220 down to 60; 80 is 0.875 of the way down.
+    expect(excursionGradientOffset([60, 140, 220], 80)).toBeCloseTo(0.875, 10);
+  });
+
+  it("fills everything when every reading is beyond a high threshold", () => {
+    expect(excursionGradientOffset([200, 240], 180)).toBe(1);
+  });
+
+  it("fills nothing above a high threshold no reading reaches", () => {
+    expect(excursionGradientOffset([100, 150], 180)).toBe(0);
+  });
+
+  it("fills everything below a low threshold when every reading is under it", () => {
+    // Fill runs from the offset to the bottom, so 0 means all of it.
+    expect(excursionGradientOffset([50, 70], 80)).toBe(0);
+  });
+
+  it("copes with a flat line on the threshold", () => {
+    expect(excursionGradientOffset([180, 180], 180)).toBe(0);
+    expect(excursionGradientOffset([], 180)).toBe(0);
+  });
+});
+
 describe("drawTimings", () => {
   const MIN = 60_000;
   const point = (minute: number, kind: "official" | "live" | "seam") => ({
@@ -57,6 +84,16 @@ describe("drawTimings", () => {
     // The official line covers most of the chart, so it gets most of the time.
     expect(official.duration).toBeGreaterThan(live.duration * 5);
     expect(official.easing).toBe("linear");
+  });
+
+  it("sweeps the shading in once the whole line is drawn", () => {
+    const both = [point(0, "official"), point(5, "seam"), point(10, "live")];
+    const officialOnly = [point(0, "official"), point(5, "official")];
+    for (const points of [both, officialOnly]) {
+      const { official, live, shading } = drawTimings(points);
+      expect(shading.begin).toBe(Math.max(official.begin + official.duration, live.begin + live.duration));
+      expect(shading.duration).toBeGreaterThan(0);
+    }
   });
 
   it("keeps the default animation when there's only one series", () => {

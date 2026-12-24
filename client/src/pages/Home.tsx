@@ -9,9 +9,11 @@ import { trpc } from "@/lib/trpc";
 import { EgvChart } from "@/components/EgvChart";
 import { LiveGlucoseCard } from "@/components/LiveGlucoseCard";
 import { ChartRangeControl } from "@/components/ChartRangeControl";
-import { parseUtc } from "@/lib/glucose";
+import { GlucoseSummaryCard } from "@/components/GlucoseSummaryCard";
+import { GLUCOSE_LIMITS, parseUtc } from "@/lib/glucose";
+import { summarizeGlucose } from "@/lib/glucoseStats";
 import { mergeLiveReadings } from "@/lib/mergeLiveReadings";
-import { DEFAULT_WINDOW_HOURS, lastHoursWindow } from "@/lib/queryWindow";
+import { DEFAULT_WINDOW_HOURS, MAX_WINDOW_DAYS, RANGE_PRESETS, hoursBefore, lastHoursWindow } from "@/lib/queryWindow";
 import { JsonViewer } from "@/components/JsonViewer";
 import {
   formatDate, formatDateTime, getLocalTimezoneAbbr, getLocalTimezoneName,
@@ -48,24 +50,25 @@ const TAB_TRIGGER_CLS =
  * Placeholder shown while an EGV query is in flight.
  *
  * Reserves the chart's exact height (h-80) so the page does not jump when the
- * real chart lands. Both animations here are opacity/transform only —
+ * real chart lands, plus the three rows its legend wraps to on a phone, where
+ * the summary sits below it. Both animations here are opacity/transform only —
  * animate-pulse and animate-spin run on the compositor, so they keep moving
  * through the main-thread work of rendering several thousand points, which is
  * precisely the stretch a JS-driven indicator would freeze for.
  */
-function EgvChartSkeleton({ days }: { days: number | null }) {
+function EgvChartSkeleton({ days, showRangeControl }: { days: number | null; showRangeControl: boolean }) {
   const label = days === null ? null : days >= 1 ? String(Math.round(days)) : days.toFixed(1);
   return (
     <Card className="bg-card border-border">
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base text-muted-foreground">Glucose Timeline</CardTitle>
-          <Skeleton className="h-9 w-36 shrink-0 rounded-md" />
+          {showRangeControl && <Skeleton className="h-8 w-24 shrink-0 rounded-md" />}
         </div>
       </CardHeader>
       <CardContent>
         <Skeleton className="w-full h-80 rounded-md" />
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-4 text-xs font-mono text-muted-foreground">
+        <div className="flex min-h-15 flex-wrap content-start items-center gap-x-2 gap-y-1 mt-4 text-xs font-mono text-muted-foreground sm:min-h-0">
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
           <span>
             Fetching{label ? <> <span className="text-foreground">{label} days</span> of</> : null} EGV data{"\u2026"}
@@ -210,9 +213,15 @@ function TimezoneToggle({ timezone, onChange }: { timezone: TimezoneMode; onChan
   );
 }
 
-/** The last 24 hours, as values for the date inputs. */
-function defaultWindowInputs(tz: TimezoneMode) {
-  const { start, end } = lastHoursWindow();
+/** The last `hours` hours, ending now, as values for the date inputs. */
+function defaultWindowInputs(tz: TimezoneMode, hours = DEFAULT_WINDOW_HOURS) {
+  const { start, end } = lastHoursWindow(hours);
+  return { start: apiDateToInput(start.toISOString(), tz), end: apiDateToInput(end.toISOString(), tz) };
+}
+
+/** The `hours` up to Sandbox's newest reading, as values for the date inputs. */
+function sandboxWindowInputs(endSystemTime: string, tz: TimezoneMode, hours = DEFAULT_WINDOW_HOURS) {
+  const { start, end } = hoursBefore(new Date(endSystemTime).getTime(), hours);
   return { start: apiDateToInput(start.toISOString(), tz), end: apiDateToInput(end.toISOString(), tz) };
 }
 
@@ -222,12 +231,13 @@ export default function Home() {
   // A tab named in the URL (e.g. after unlocking) wins over the automatic choice.
   const requestedTab = useRef<string | null>(null);
   const defaultsAppliedFor = useRef<DexcomEnv | null>(null);
-  // Production opens on the last 24 hours. Until someone edits the dates,
-  // fetching re-measures that window from the current time.
+  // Production opens on the last 24 hours. While a quick range is selected,
+  // fetching re-measures it from the current time; editing a date clears it.
   const [initialWindow] = useState(() => defaultWindowInputs("local"));
   const [startDate, setStartDate] = useState(initialWindow.start);
   const [endDate, setEndDate] = useState(initialWindow.end);
-  const datesEdited = useRef(false);
+  /** The selected quick range, in hours, or null when the dates were set by hand. */
+  const [preset, setPreset] = useState<number | null>(DEFAULT_WINDOW_HOURS);
   const [queryEnabled, setQueryEnabled] = useState(false);
   const [dexcomEnv, setDexcomEnv] = useState<DexcomEnv>("production");
   const [timezone, setTimezone] = useState<TimezoneMode>("local");
@@ -302,7 +312,7 @@ export default function Home() {
     const window = newEnv === "production" ? defaultWindowInputs(timezone) : { start: "", end: "" };
     setStartDate(window.start);
     setEndDate(window.end);
-    datesEdited.current = false;
+    setPreset(DEFAULT_WINDOW_HOURS);
     defaultsAppliedFor.current = null;
   };
 
@@ -348,10 +358,9 @@ export default function Home() {
     if (!end || defaultsAppliedFor.current === dexcomEnv) return;
     defaultsAppliedFor.current = dexcomEnv;
     if (startDate || endDate) return;
-    const endTime = new Date(end);
-    const startTime = new Date(endTime.getTime() - DEFAULT_WINDOW_HOURS * 3_600_000);
-    setStartDate(apiDateToInput(startTime.toISOString(), timezone));
-    setEndDate(apiDateToInput(endTime.toISOString(), timezone));
+    const window = sandboxWindowInputs(end, timezone);
+    setStartDate(window.start);
+    setEndDate(window.end);
   }, [dataRange.data, dexcomEnv]);
 
   useEffect(() => {
@@ -382,16 +391,8 @@ export default function Home() {
     } catch { toast.error("Failed to initiate Dexcom connection"); }
   };
 
-  const handleFetchEgvs = () => {
-    let startInput = startDate;
-    let endInput = endDate;
-    // Untouched Production dates mean "the last 24 hours", measured now rather
-    // than when the page was opened.
-    if (dexcomEnv === "production" && !datesEdited.current) {
-      ({ start: startInput, end: endInput } = defaultWindowInputs(timezone));
-      setStartDate(startInput);
-      setEndDate(endInput);
-    }
+  /** Check a window from the date inputs and, if it's valid, fetch it. */
+  const runQuery = (startInput: string, endInput: string) => {
     if (!startInput || !endInput) { toast.error("Please enter both start and end dates"); return; }
     const utcStart = inputToApiDate(startInput, timezone);
     const utcEnd = inputToApiDate(endInput, timezone);
@@ -400,8 +401,38 @@ export default function Home() {
     if (isNaN(start.getTime()) || isNaN(end.getTime())) { toast.error("Invalid date format"); return; }
     if (start >= end) { toast.error("Start date must be before end date"); return; }
     const diffDays = (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24);
-    if (diffDays > 30) { toast.error(`Date range is ${diffDays.toFixed(1)} days. Dexcom API maximum is 30 days.`); return; }
+    if (diffDays > MAX_WINDOW_DAYS) { toast.error(`Date range is ${diffDays.toFixed(1)} days. Dexcom API maximum is ${MAX_WINDOW_DAYS} days.`); return; }
     setQueryEnabled(true);
+  };
+
+  const handleFetchEgvs = () => {
+    let startInput = startDate;
+    let endInput = endDate;
+    // A quick range in Production means "the last N hours", measured now
+    // rather than when it was picked.
+    if (dexcomEnv === "production" && preset !== null) {
+      ({ start: startInput, end: endInput } = defaultWindowInputs(timezone, preset));
+      setStartDate(startInput);
+      setEndDate(endInput);
+    }
+    runQuery(startInput, endInput);
+  };
+
+  /** Pick a quick range: set the dates and fetch straight away. */
+  const handlePreset = (hours: number) => {
+    let window: { start: string; end: string };
+    if (dexcomEnv === "production") {
+      window = defaultWindowInputs(timezone, hours);
+    } else {
+      // Sandbox data isn't live, so its ranges end at its newest reading.
+      const end = dataRange.data?.egvs?.end?.systemTime;
+      if (!end) { toast.error("Sandbox's data range hasn't loaded yet"); return; }
+      window = sandboxWindowInputs(end, timezone, hours);
+    }
+    setPreset(hours);
+    setStartDate(window.start);
+    setEndDate(window.end);
+    runQuery(window.start, window.end);
   };
 
   const handleExportCsv = () => {
@@ -450,21 +481,13 @@ export default function Home() {
   const recordCount = egvRecords?.length ?? 0;
   const liveCount = merge?.liveCount ?? 0;
 
-  // Single pass, memoized: this used to run map + filter + reduce inside JSX on
-  // every render, and again in the PNG export handler.
-  const avgGlucose = useMemo(() => {
-    if (!egvRecords?.length) return null;
-    let sum = 0;
-    let n = 0;
-    for (const r of egvRecords) {
-      const v = r.value;
-      if (typeof v === "number" && !isNaN(v)) {
-        sum += v;
-        n++;
-      }
-    }
-    return n > 0 ? sum / n : null;
-  }, [egvRecords]);
+  // Memoized: the summary card and the PNG header both read it, and it
+  // includes live readings, so it updates as they arrive.
+  const summary = useMemo(
+    () => (egvRecords?.length ? summarizeGlucose(egvRecords, { start: apiStartDate, end: apiEndDate }) : null),
+    [egvRecords, apiStartDate, apiEndDate]
+  );
+  const avgGlucose = summary?.mean ?? null;
   const baseUrl = DEXCOM_BASE_URLS[dexcomEnv];
   const isProduction = dexcomEnv === "production";
 
@@ -667,14 +690,37 @@ export default function Home() {
                 </div>
               </CardHeader>
               <CardContent>
+                <div className="flex flex-wrap items-center gap-2 mb-3">
+                  <span className="text-xs font-mono text-muted-foreground">Last</span>
+                  <div role="group" aria-label="Quick ranges" className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-secondary/50 border border-border">
+                    {RANGE_PRESETS.map(({ hours, label }) => (
+                      <button
+                        key={hours}
+                        type="button"
+                        onClick={() => handlePreset(hours)}
+                        disabled={egvQuery.isFetching}
+                        aria-pressed={preset === hours}
+                        className={
+                          "px-2.5 py-1 rounded-md border text-xs font-mono whitespace-nowrap transition-all disabled:opacity-50 " +
+                          (preset === hours
+                            ? "bg-primary/15 text-primary border-primary/30"
+                            : "border-transparent text-muted-foreground hover:text-foreground")
+                        }
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {preset === null && <span className="text-[10px] font-mono text-muted-foreground">custom dates</span>}
+                </div>
                 <div className="flex flex-col sm:flex-row gap-3">
                   <div className="flex-1">
                     <label className="text-xs font-mono text-muted-foreground block mb-1.5">startDate ({tzLabel})</label>
-                    <Input type="datetime-local" value={startDate} onChange={(e) => { setStartDate(e.target.value); setQueryEnabled(false); datesEdited.current = true; }} className="font-mono text-xs bg-input border-border" />
+                    <Input type="datetime-local" value={startDate} onChange={(e) => { setStartDate(e.target.value); setQueryEnabled(false); setPreset(null); }} className="font-mono text-xs bg-input border-border" />
                   </div>
                   <div className="flex-1">
                     <label className="text-xs font-mono text-muted-foreground block mb-1.5">endDate ({tzLabel})</label>
-                    <Input type="datetime-local" value={endDate} onChange={(e) => { setEndDate(e.target.value); setQueryEnabled(false); datesEdited.current = true; }} className="font-mono text-xs bg-input border-border" />
+                    <Input type="datetime-local" value={endDate} onChange={(e) => { setEndDate(e.target.value); setQueryEnabled(false); setPreset(null); }} className="font-mono text-xs bg-input border-border" />
                   </div>
                   <div className="flex items-end">
                     <Button onClick={handleFetchEgvs} disabled={egvQuery.isFetching} className="w-full sm:w-auto">
@@ -684,12 +730,12 @@ export default function Home() {
                 </div>
                 <div className="mt-3 space-y-2">
                   {rangeDays !== null && (() => {
-                    const isOver = rangeDays > 30;
+                    const isOver = rangeDays > MAX_WINDOW_DAYS;
                     return (
                       <div className={"px-3 py-2 rounded-md border " + (isOver ? "bg-destructive/10 border-destructive/30" : "bg-secondary/30 border-border")}>
                         <span className={"text-xs font-mono " + (isOver ? "text-destructive" : "text-muted-foreground")}>
                           Selected range: <span className={isOver ? "text-destructive font-medium" : "text-foreground"}>{rangeDays.toFixed(1)} days</span>
-                          {isOver && " (max 30 days)"}
+                          {isOver && ` (max ${MAX_WINDOW_DAYS} days)`}
                         </span>
                       </div>
                     );
@@ -713,44 +759,50 @@ export default function Home() {
               <Card className="bg-card border-destructive/50"><CardContent className="pt-6"><div className="flex items-start gap-3"><XCircle className="h-5 w-5 text-destructive shrink-0 mt-0.5" /><div><p className="text-sm font-medium text-destructive">API Error</p><p className="text-xs font-mono text-muted-foreground mt-1">{egvQuery.error.message}</p></div></div></CardContent></Card>
             )}
 
-            {egvQuery.isFetching && <EgvChartSkeleton days={rangeDays} />}
-
-            {!egvQuery.isFetching && recordCount > 0 && (
-              <Card className="bg-card border-border">
-                <CardHeader>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle className="text-base">Glucose Timeline <span className="text-xs font-mono text-muted-foreground ml-2">({tzLabel})</span></CardTitle>
-                    <div className="flex flex-wrap items-center gap-2">
-                    {isAdmin && <ChartRangeControl range={chartRange} />}
-                    {avgGlucose !== null && (
-                      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 rounded-md bg-secondary/50 border border-border">
-                        <span className="text-xs font-mono text-muted-foreground">Avg:</span>
-                        <span className={"text-sm font-mono font-semibold whitespace-nowrap " + (avgGlucose < 80 ? "text-red-400" : avgGlucose <= 180 ? "text-green-400" : "text-amber-400")}>{Math.round(avgGlucose)} mg/dL</span>
-                      </div>
-                    )}
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <EgvChart ref={chartRef} records={egvRecords!} timezone={timezone} yRange={chartRange} />
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-4 text-xs font-mono text-muted-foreground">
-                    <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 shrink-0 bg-[oklch(0.75_0.15_60)]" /><span>80 / 180 mg/dL thresholds</span></div>
-                    <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.72_0.15_145)] opacity-10 rounded-sm" /><span>Target range</span></div>
-                    {liveCount > 0 && (
-                      <div className="flex items-center gap-1.5"><div className="w-4 shrink-0 border-t-2 border-dashed border-[oklch(0.72_0.15_180)]" /><span>Live (Dexcom Share)</span></div>
-                    )}
-                  </div>
-                  {merge?.status === "mismatch" && (
-                    <div className="flex items-start gap-2 mt-3 px-3 py-2 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs font-mono text-amber-400">
-                      <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                      <span>
-                        Live readings weren't added: where both sources overlap they disagree (typical difference {Math.round(merge.medianDiff ?? 0)} mg/dL).
-                        The Dexcom Share login may belong to a different account than the one connected here.
-                      </span>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+            {(egvQuery.isFetching || recordCount > 0) && (
+              // The summary leads, except on a phone: there it fills a screen by
+              // itself, so the chart goes first.
+              <div className="flex flex-col-reverse gap-6 sm:flex-col">
+                {egvQuery.isFetching ? (
+                  <>
+                    <GlucoseSummaryCard summary={null} />
+                    <EgvChartSkeleton days={rangeDays} showRangeControl={isAdmin} />
+                  </>
+                ) : (
+                  <>
+                    {summary && <GlucoseSummaryCard summary={summary} />}
+                    <Card className="bg-card border-border">
+                      <CardHeader>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <CardTitle className="text-base">Glucose Timeline <span className="text-xs font-mono text-muted-foreground ml-2">({tzLabel})</span></CardTitle>
+                          {isAdmin && <ChartRangeControl range={chartRange} />}
+                        </div>
+                      </CardHeader>
+                      <CardContent>
+                        <EgvChart ref={chartRef} records={egvRecords!} timezone={timezone} yRange={chartRange} />
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-4 text-xs font-mono text-muted-foreground">
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 shrink-0 bg-[oklch(0.75_0.15_60)]" /><span>{GLUCOSE_LIMITS.low} / {GLUCOSE_LIMITS.high} mg/dL thresholds</span></div>
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.72_0.15_145)] opacity-10 rounded-sm" /><span>Target range</span></div>
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.75_0.15_60)] opacity-40 rounded-sm" /><span>Above {GLUCOSE_LIMITS.high}</span></div>
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.65_0.25_25)] opacity-50 rounded-sm" /><span>Below {GLUCOSE_LIMITS.low}</span></div>
+                          {liveCount > 0 && (
+                            <div className="flex items-center gap-1.5"><div className="w-4 shrink-0 border-t-2 border-dashed border-[oklch(0.72_0.15_180)]" /><span>Live (Dexcom Share)</span></div>
+                          )}
+                        </div>
+                        {merge?.status === "mismatch" && (
+                          <div className="flex items-start gap-2 mt-3 px-3 py-2 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs font-mono text-amber-400">
+                            <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                            <span>
+                              Live readings weren't added: where both sources overlap they disagree (typical difference {Math.round(merge.medianDiff ?? 0)} mg/dL).
+                              The Dexcom Share login may belong to a different account than the one connected here.
+                            </span>
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  </>
+                )}
+              </div>
             )}
 
             {egvQuery.data && <JsonViewer data={egvQuery.data} title={`Response \u2014 GET /v3/users/self/egvs (${dexcomEnv})`} maxHeight="500px" />}

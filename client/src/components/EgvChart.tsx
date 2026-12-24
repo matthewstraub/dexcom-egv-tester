@@ -1,6 +1,7 @@
-import { useMemo, forwardRef } from "react";
+import { useId, useMemo, useRef, forwardRef } from "react";
 import {
-  LineChart,
+  ComposedChart,
+  Area,
   Line,
   XAxis,
   YAxis,
@@ -12,8 +13,12 @@ import {
 } from "recharts";
 import { CHART_RANGE_DEFAULT, type TimezoneMode } from "../../../shared/const";
 import { formatTime, formatDateTime, formatDateTimeShort } from "@/lib/timezone";
-import { getGlucoseColor, TREND_ARROWS } from "@/lib/glucose";
-import { drawTimings, yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
+import { GLUCOSE_LIMITS, getGlucoseColor, TREND_ARROWS } from "@/lib/glucose";
+import { drawTimings, excursionGradientOffset, yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
+
+/** Excursion shading, in the colours of high and low readings. */
+const HIGH_SHADE = { color: "oklch(0.75 0.15 60)", opacity: 0.35 };
+const LOW_SHADE = { color: "oklch(0.65 0.25 25)", opacity: 0.45 };
 
 interface EgvRecord {
   recordId: string;
@@ -83,6 +88,23 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
 
   const draw = useMemo(() => drawTimings(chartData), [chartData]);
 
+  // Excursions are shaded by two areas between the line and each threshold.
+  // Each is filled by a gradient with a hard stop at its threshold, so only the
+  // part beyond it shows, following the line's own curve.
+  const shade = useMemo(() => {
+    const values = chartData.map(p => p.glucose).filter((v): v is number => typeof v === "number");
+    return {
+      high: excursionGradientOffset(values, GLUCOSE_LIMITS.high),
+      low: excursionGradientOffset(values, GLUCOSE_LIMITS.low),
+    };
+  }, [chartData]);
+  // Plain characters only, so url(#id) also resolves in the exported PNG.
+  const gradientId = "egv" + useId().replace(/[^A-Za-z0-9_-]/g, "");
+  // The shading sweeps in once, after the line has drawn. Later updates (a
+  // new live reading) follow the line at once rather than replaying that
+  // delay. A ref, not state: flipping it mustn't re-render 8,000 points.
+  const shadingDrawn = useRef(false);
+
   if (chartData.length === 0) {
     return (
       <div className="flex items-center justify-center h-64 text-muted-foreground font-mono text-sm">
@@ -94,7 +116,19 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
   return (
     <div className="w-full h-80" ref={ref}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+        <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+          <defs>
+            <linearGradient id={`${gradientId}-high`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset={0} stopColor={HIGH_SHADE.color} stopOpacity={HIGH_SHADE.opacity} />
+              <stop offset={shade.high} stopColor={HIGH_SHADE.color} stopOpacity={HIGH_SHADE.opacity} />
+              <stop offset={shade.high} stopColor={HIGH_SHADE.color} stopOpacity={0} />
+            </linearGradient>
+            <linearGradient id={`${gradientId}-low`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset={shade.low} stopColor={LOW_SHADE.color} stopOpacity={0} />
+              <stop offset={shade.low} stopColor={LOW_SHADE.color} stopOpacity={LOW_SHADE.opacity} />
+              <stop offset={1} stopColor={LOW_SHADE.color} stopOpacity={LOW_SHADE.opacity} />
+            </linearGradient>
+          </defs>
           <CartesianGrid
             strokeDasharray="3 3"
             stroke="oklch(0.25 0.02 264)"
@@ -102,28 +136,28 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
           />
           {/* Target range background */}
           <ReferenceArea
-            y1={80}
-            y2={180}
+            y1={GLUCOSE_LIMITS.low}
+            y2={GLUCOSE_LIMITS.high}
             fill="oklch(0.72 0.15 145)"
             fillOpacity={0.06}
           />
           {/* Low threshold */}
           <ReferenceLine
-            y={80}
+            y={GLUCOSE_LIMITS.low}
             stroke="oklch(0.75 0.15 60)"
             strokeDasharray="4 4"
             strokeOpacity={0.5}
           />
           {/* High threshold */}
           <ReferenceLine
-            y={180}
+            y={GLUCOSE_LIMITS.high}
             stroke="oklch(0.75 0.15 60)"
             strokeDasharray="4 4"
             strokeOpacity={0.5}
           />
           {/* Urgent low */}
           <ReferenceLine
-            y={54}
+            y={GLUCOSE_LIMITS.veryLow}
             stroke="oklch(0.65 0.25 25)"
             strokeDasharray="4 4"
             strokeOpacity={0.4}
@@ -178,6 +212,25 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
               );
             }}
           />
+          {(["high", "low"] as const).map(side => (
+            <Area
+              key={side}
+              type="monotone"
+              dataKey="glucose"
+              baseValue={side === "high" ? GLUCOSE_LIMITS.high : GLUCOSE_LIMITS.low}
+              stroke="none"
+              fill={`url(#${gradientId}-${side})`}
+              fillOpacity={1}
+              dot={false}
+              activeDot={false}
+              tooltipType="none"
+              legendType="none"
+              animationBegin={shadingDrawn.current ? 0 : draw.shading.begin}
+              animationDuration={draw.shading.duration}
+              animationEasing={draw.shading.easing}
+              onAnimationEnd={() => { shadingDrawn.current = true; }}
+            />
+          ))}
           <Line
             type="monotone"
             dataKey="value"
@@ -212,7 +265,7 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
               strokeWidth: 2,
             }}
           />
-        </LineChart>
+        </ComposedChart>
       </ResponsiveContainer>
     </div>
   );

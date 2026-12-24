@@ -1,6 +1,6 @@
 /**
- * Layout helpers for the EGV chart: its vertical range and tick labels, and
- * how its two series animate in.
+ * Layout helpers for the EGV chart: its vertical range and tick labels, the
+ * shading of excursions, and how its series animate in.
  */
 
 export interface ChartRange {
@@ -31,8 +31,30 @@ export function yAxisTicks(lo: number, hi: number): number[] {
   return ticks;
 }
 
+/**
+ * Where an excursion area's fill should switch on or off, as a fraction of the
+ * area's height from its top (0) to its bottom (1).
+ *
+ * The area runs between the line and the threshold, so its box spans from the
+ * higher of the top reading and the threshold down to the lower of the bottom
+ * reading and the threshold. A gradient with a hard stop at this offset fills
+ * exactly the part beyond the threshold, following the line's own curve.
+ */
+export function excursionGradientOffset(values: number[], threshold: number): number {
+  let top = threshold;
+  let bottom = threshold;
+  for (const v of values) {
+    if (v > top) top = v;
+    if (v < bottom) bottom = v;
+  }
+  return top === bottom ? 0 : (top - threshold) / (top - bottom);
+}
+
 /** How long the chart takes to draw in, end to end. */
 export const DRAW_MS = 1500;
+
+/** The excursion shading sweeps in once the line has drawn, over this long. */
+export const SHADE_MS = 500;
 
 export interface SeriesAnimation {
   begin: number;
@@ -46,14 +68,16 @@ export interface SeriesAnimation {
  * time, so left alone the short live tail at the right edge finishes drawing
  * while the official line is still crossing the chart. Instead the official
  * line takes its share of the time, and the live tail starts where it ends.
+ * The excursion shading follows once the whole line is drawn.
  */
 export function drawTimings(
   points: Array<{ time: number; value: number | null; liveValue: number | null }>
-): { official: SeriesAnimation; live: SeriesAnimation } {
+): { official: SeriesAnimation; live: SeriesAnimation; shading: SeriesAnimation } {
   const whole: SeriesAnimation = { begin: 0, duration: DRAW_MS, easing: "ease" };
+  const shading: SeriesAnimation = { begin: DRAW_MS, duration: SHADE_MS, easing: "ease" };
   const official = points.filter((p) => p.value !== null);
   const live = points.filter((p) => p.liveValue !== null);
-  if (official.length === 0 || live.length === 0) return { official: whole, live: whole };
+  if (official.length === 0 || live.length === 0) return { official: whole, live: whole, shading };
 
   const first = points[0]!.time;
   const span = points[points.length - 1]!.time - first;
@@ -62,5 +86,6 @@ export function drawTimings(
   return {
     official: { begin: 0, duration: officialMs, easing: "linear" },
     live: { begin: officialMs, duration: DRAW_MS - officialMs, easing: "linear" },
+    shading,
   };
 }

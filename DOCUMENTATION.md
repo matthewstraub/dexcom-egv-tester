@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.9  
+**Version**: 2.10  
 **Last Updated**: December 24, 2026
 
 ---
@@ -222,16 +222,18 @@ The table below maps each significant file to its responsibility in the applicat
 | `drizzle/schema.ts` | Database table definitions (`users`, `dexcom_tokens`, `app_settings`) using Drizzle ORM |
 | `shared/const.ts` | Shared constants — Dexcom base URLs, environment types, timezone mode type, and the default chart range and its limits |
 | `client/src/main.tsx` | tRPC client — sends `dexcom.latest` outside the request batch (§7.7), and sends the browser to sign-in on a `401` |
-| `client/src/pages/Home.tsx` | Main UI — live card, tabbed interface (Connect, EGV Data, API Info) with the admin-only tabs locked for viewers, environment and timezone toggles, date inputs, export buttons, sign-out |
+| `client/src/pages/Home.tsx` | Main UI — live card, tabbed interface (Connect, EGV Data, API Info) with the admin-only tabs locked for viewers, environment and timezone toggles, quick ranges and date inputs, export buttons, sign-out |
 | `client/src/components/LiveGlucoseCard.tsx` | Current-reading card above the tabs (§7.7) |
-| `client/src/components/EgvChart.tsx` | Recharts-based glucose timeline chart with target range highlighting and trend tooltips; live readings are a dashed second series; takes the vertical range as a prop (§7.3) |
+| `client/src/components/GlucoseSummaryCard.tsx` | Summary of the fetched range — average, GMI, variability, sensor coverage and the time-in-range bar — and its own loading placeholder (§7.3) |
+| `client/src/components/EgvChart.tsx` | Recharts-based glucose timeline chart with target range highlighting, shaded highs and lows, and trend tooltips; live readings are a dashed second series; takes the vertical range as a prop (§7.3) |
 | `client/src/lib/mergeLiveReadings.ts` | Splices live readings onto official EGV records, with the consistency guard (§7.7) |
-| `client/src/lib/glucose.ts` | Glucose colour bands, trend arrows and `parseUtc()`, shared by the chart and the live card |
+| `client/src/lib/glucose.ts` | The glucose limits (`GLUCOSE_LIMITS`), bands and colours, trend arrows and `parseUtc()`, shared by the chart, the summary and the live card |
+| `client/src/lib/glucoseStats.ts` | The summary's numbers: `summarizeGlucose()`, the goals shown beside them, and how they're formatted (§7.3) |
 | `client/src/components/JsonViewer.tsx` | Syntax-highlighted JSON viewer for raw API responses, with a size cap (§7.6) |
 | `client/src/lib/timezone.ts` | Timezone conversion utilities — UTC/local formatting, input-to-API date conversion |
 | `client/src/components/ChartRangeControl.tsx` | Admin-only popover for setting the chart's vertical range (§7.3) |
-| `client/src/lib/chartAxis.ts` | The chart's vertical range and ticks, and the timings that draw the official and live series as one stroke |
-| `client/src/lib/queryWindow.ts` | The default query window: the last 24 hours, ending at the current minute |
+| `client/src/lib/chartAxis.ts` | The chart's vertical range and ticks, where its shading starts, and the timings that draw the official and live series as one stroke, then the shading |
+| `client/src/lib/queryWindow.ts` | The query windows: the last 24 hours by default, the quick ranges (`RANGE_PRESETS`), and Dexcom's 30-day limit |
 | `client/src/lib/export.ts` | Export utilities — CSV (with a `source` column), JSON, and PNG (SVG-to-Canvas) chart export. `chartHeaderText()` builds the PNG header's text, reading the query window as UTC |
 | `render.yaml` | Render deployment configuration (Infrastructure as Code) |
 | `DEPLOY.md` | Step-by-step deployment guide for Render + TiDB Cloud |
@@ -250,6 +252,23 @@ A UTC/Local toggle in the header controls how all dates and times are displayed 
 
 ### 7.3 EGV Data Visualization
 
+**Quick ranges**: buttons above the date inputs fetch the last 24 hours or the last 3, 7, 14 or 30 days in one click (`RANGE_PRESETS` in `client/src/lib/queryWindow.ts`). Thirty days is the most Dexcom allows per request. In Production each range ends now; in Sandbox, whose data isn't live, it ends at the newest reading. Editing a date clears the selection and labels the range "custom dates". What Fetch does while a quick range is selected is covered under "Default range" in §7.7.
+
+**Summary**: a card describing the fetched range. It is computed in the browser from the records already on the page, live readings included (`summarizeGlucose` in `client/src/lib/glucoseStats.ts`), so it makes no extra requests.
+
+| Number | How it's worked out | Goal shown |
+|--------|--------------------|------------|
+| Average | Mean of the readings, coloured like a reading | <154 mg/dL |
+| GMI | Glucose Management Indicator, an estimated A1C: `3.31 + 0.02392 × average`. Shown only when the range is at least 14 days; otherwise "N/A" | <7% |
+| Std deviation | Population standard deviation of the readings | — |
+| CV | Coefficient of variation: the standard deviation as a percentage of the average | ≤36% |
+| CGM active | Readings received as a percentage of those expected at one every 5 minutes, with the longest gap. It counts from the start of the range to the newest reading, so time that simply hasn't synced yet isn't treated as missing | ≥70% |
+| Time in range | The share of readings in each of five bands — below 54, 54–79, 80–180, 181–250 and above 250 — and the time per day that comes to | — |
+
+The goals are those of the standard AGP report. Time in range is **not** directly comparable with that report or with Dexcom Clarity: it uses this app's own 80–180 mg/dL target, the same as the chart, where the clinical consensus uses 70–180 and Clarity uses the targets set in the account. The average, standard deviation, CV and GMI don't depend on a target, so those should agree with Clarity over the same dates.
+
+The summary sits above the chart, except on a phone (under 640px), where it would push the chart a full screen further down, so there the chart comes first.
+
 The glucose chart uses Recharts to render an interactive timeline with the following visual elements:
 
 | Element | Description |
@@ -257,21 +276,23 @@ The glucose chart uses Recharts to render an interactive timeline with the follo
 | Green shaded area (80–180 mg/dL) | Target glucose range |
 | Amber dashed lines (80, 180) | Low and high thresholds |
 | Red dashed line (54) | Urgent low threshold |
+| Amber and red shading | Highs and lows: filled between the line and 180 when above it, and between the line and 80 when below it |
 | Teal line | Glucose readings over time |
 | Dashed teal line | Live readings from Dexcom Share, continuing from the last official reading (§7.7) |
-| Reading colours | Tooltip values and the live card share one set of bands (`getGlucoseColor` in `client/src/lib/glucose.ts`): red below 80 mg/dL, low and urgent low alike; green 80–180; amber 181–250; red above 250 |
+| Reading colours | Tooltip values, the live card and the summary's average share one set of bands (`getGlucoseColor` in `client/src/lib/glucose.ts`): red below 80 mg/dL, low and urgent low alike; green 80–180; amber 181–250; red above 250 |
 | Hover tooltip | Shows exact value, time, trend arrow, and rate of change. Live readings are labelled "Live · Dexcom Share" and have no rate of change |
-| **Average glucose badge** | Displayed next to the chart title, color-coded: green (80–180), red (<80), amber (>180). Includes live readings |
 
 **Vertical range**: 40–350 mg/dL unless an admin has set another, using the range button (with a sliders icon) beside the chart title. The setting is stored on the server (§4.4), so it applies to everyone, and is limited to 0–500 mg/dL with at least 50 between the ends. The axis still widens to fit any reading outside the range, so a reading is never clipped. Ticks fall on round numbers: every 25, 50 or 100 mg/dL, depending on the span.
 
-**Draw-in**: the chart animates in left to right as one stroke. The solid official line takes its share of the 1.5 seconds, and the dashed live tail starts where it ends (`drawTimings` in `client/src/lib/chartAxis.ts`). Left to Recharts' defaults, each series would animate along its own path at once, so the short live tail at the right edge appeared before the rest.
+**Draw-in**: the chart animates in left to right as one stroke. The solid official line takes its share of the 1.5 seconds, and the dashed live tail starts where it ends (`drawTimings` in `client/src/lib/chartAxis.ts`). Left to Recharts' defaults, each series would animate along its own path at once, so the short live tail at the right edge appeared before the rest. The shading then sweeps in over another half second. That happens once: when a new live reading arrives later, the shading follows the line straight away.
+
+**Shading**: each side is an area between the line and its threshold, filled by a gradient with a hard stop at the threshold (`excursionGradientOffset` in `client/src/lib/chartAxis.ts`). The fill therefore follows the line's own curve and ends exactly at 80 or 180. The limits come from `GLUCOSE_LIMITS`, which also sets the threshold lines, the reading colours and the time-in-range bands, so they can't drift apart.
 
 The chart X-axis uses **smart axis labels** that adapt to the date range being displayed. When the data spans a single day or less, only times are shown (e.g., "02:30 PM"). When the data spans multiple days, the axis switches to a date+time format (e.g., "01/15 14:30") with slightly angled labels to prevent overlap.
 
-**Loading state**: while a query is in flight the chart is replaced by a placeholder card of identical height (`h-80`), carrying the section header, a stand-in for the average-glucose badge, and a status line naming the range being fetched ("Fetching 28 days of EGV data..."). Reserving the exact height means the page does not shift when the real chart arrives.
+**Loading state**: while a query is in flight, the summary and the chart are each replaced by a placeholder card of the same height, in the same order. The summary's keeps its tiles, bar and legend. The chart's (`h-80`) carries the section header, a stand-in for the admin's range button, and a status line naming the range being fetched ("Fetching 28 days of EGV data..."); on a phone it also reserves the three rows the chart's legend wraps to. Reserving the space keeps the page from jumping when the real cards arrive.
 
-The placeholder's animations are deliberately restricted to `opacity` and `transform` — `animate-pulse` on the placeholders, `animate-spin` on the status icon. This is a constraint, not a style choice. A wide query spends a substantial part of its wait with the main thread blocked (on a 28-day fetch, around 8,000 records, the longest single block measured was ~1.8s), and only compositor-driven properties keep animating through that. An indicator driven by JavaScript, or one animating a property that triggers layout or paint, would freeze during precisely the stretch where feedback matters most. Anything replacing this placeholder should preserve that restriction.
+The placeholders' animations are deliberately restricted to `opacity` and `transform` — `animate-pulse` on the placeholders, `animate-spin` on the status icon. This is a constraint, not a style choice. A wide query spends a substantial part of its wait with the main thread blocked (on a 28-day fetch, around 8,000 records, the longest single block measured was ~1.8s), and only compositor-driven properties keep animating through that. An indicator driven by JavaScript, or one animating a property that triggers layout or paint, would freeze during precisely the stretch where feedback matters most. Anything replacing these placeholders should preserve that restriction.
 
 ### 7.4 Export Options
 
@@ -317,9 +338,9 @@ In Production, with the Share variables set (§3.4), two things change.
 - **Consistency guard.** Share signs in with its own credentials, separate from the OAuth connection, so a misconfiguration could stitch two people's data together. Before merging, each Share reading in the overlap is paired with the official reading within ±2.5 minutes of it; given at least 3 pairs, their median difference must be no more than 3 mg/dL. Otherwise nothing is merged, and the chart shows a warning. The default 24-hour window has about 23 hours of overlap, so the guard normally has plenty to compare.
 - Never in Sandbox, whose data is synthetic: live data is real and must not be mixed into it.
 
-Live points are drawn as a dashed line continuing from the last official point, and their tooltip says "Live · Dexcom Share". The record badge ("36 records · 12 live"), the average, the CSV export and the PNG header include them; the JSON export and the raw-response viewer remain the untouched official response.
+Live points are drawn as a dashed line continuing from the last official point, and their tooltip says "Live · Dexcom Share". The record badge ("36 records · 12 live"), the summary, the CSV export and the PNG header include them; the JSON export and the raw-response viewer remain the untouched official response.
 
-**Default range.** In Production the date inputs default to the last 24 hours, ending at the current minute (`lastHoursWindow` in `client/src/lib/queryWindow.ts`). Until someone edits a date, Fetch re-measures that window from the moment it's clicked, so a page left open still fetches the true last 24 hours. Edited dates are left alone, and switching environment resets the default. Sandbox data isn't live, so there the default is the last 24 hours of its data, applied once its data range arrives. The "Available range" line notes how far live data reaches.
+**Default range.** In Production the date inputs default to the last 24 hours, ending at the current minute (`lastHoursWindow` in `client/src/lib/queryWindow.ts`). While that or another quick range (§7.3) is selected, Fetch re-measures it from the moment it's clicked, so a page left open still fetches the true last 24 hours. Edited dates are left alone, and switching environment goes back to 24 hours. Sandbox data isn't live, so there the default is the last 24 hours of its data, applied once its data range arrives. The "Available range" line notes how far live data reaches.
 
 ### 7.8 Sign-in and Roles
 
@@ -388,7 +409,7 @@ You can register multiple redirect URIs in the Dexcom developer portal simultane
 | **Backend framework** | Express | 4.22 | HTTP server and middleware |
 | **HTTP client** | Axios | 1.22 | Server-side HTTP requests to Dexcom API |
 | **ORM** | Drizzle ORM | 0.45 | Type-safe database queries and schema management |
-| **Database driver** | mysql2 | 3.24 | MySQL/TiDB connection driver |
+| **Database driver** | mysql2 | 3.25 | MySQL/TiDB connection driver |
 | **Schema validation** | Zod | 4.6 | Input validation for tRPC procedures |
 | **Serialization** | SuperJSON | 1.13 | Preserves Date objects across tRPC boundary |
 | **Build tool** | Vite | 7.3 | Frontend bundling and dev server |
@@ -462,7 +483,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 148 tests across fourteen files:
+There are 172 tests across fifteen files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -475,13 +496,14 @@ There are 148 tests across fourteen files:
 | `server/dexcom.test.ts` | 7 | Every Dexcom request has a timeout, and failed token requests are logged as one line without the client secret or tokens |
 | `client/src/lib/glucose.test.ts` | 6 | The colour bands (every low red) and `parseUtc` |
 | `client/src/lib/chartHeader.test.ts` | 4 | The PNG header's text, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset |
-| `client/src/lib/chartAxis.test.ts` | 9 | Vertical range widening, tick steps, and the draw timings that start the live tail where the official line ends |
-| `client/src/lib/queryWindow.test.ts` | 2 | The default 24-hour window and its rounding to the minute |
+| `client/src/lib/glucoseStats.test.ts` | 15 | The summary's numbers: bands, mean, SD, CV, the 14-day rule for GMI, sensor coverage and gaps, and their formatting |
+| `client/src/lib/chartAxis.test.ts` | 15 | Vertical range widening, tick steps, where the shading starts, and the draw timings that start the live tail where the official line ends and the shading after both |
+| `client/src/lib/queryWindow.test.ts` | 5 | The default 24-hour window and its rounding to the minute, the quick ranges staying within Dexcom's 30 days, and Sandbox windows ending at the newest reading |
 | `client/src/lib/export.test.ts` | 11 | CSV / JSON / PNG export helpers, including the `source` column |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **146 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **170 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 
