@@ -222,5 +222,30 @@ describe("export utilities", () => {
       ]);
       expect(mockClick).toHaveBeenCalledOnce();
     });
+
+    it("makes the image taller for a phone's longer header, and moves the chart and its text down to match", async () => {
+      const save = async (width: number) => {
+        const label = { textContent: "12 AM", childElementCount: 0, getNumberOfChars: () => 5, getStartPositionOfChar: () => ({ x: 40, y: 300 }), getCTM: () => ({}), remove() {} };
+        const copy = { setAttribute() {}, insertBefore() {}, querySelectorAll: () => [label], remove() {} };
+        const svg = { cloneNode: () => copy, getBoundingClientRect: () => ({ width, height: 320 }), after() {} };
+        const top: Record<string, number> = {};
+        const ctx = {
+          scale() {}, fillRect() {}, save() {}, restore() {}, transform() {}, fillText() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+          measureText: (t: string) => ({ width: t.length * 8 }),
+          drawImage: (_: unknown, _x: number, y: number) => (top.chart = y),
+          translate: (_: number, y: number) => (top.text = y),
+        };
+        const canvas = { width: 0, height: 0, getContext: () => ctx, toBlob: (done: (b: Blob) => void) => done(new Blob()) };
+        vi.stubGlobal("document", { ...document, createElementNS: () => ({ setAttribute() {} }), createElement: (tag: string) => (tag === "canvas" ? canvas : { click: mockClick }) });
+        vi.stubGlobal("window", { getComputedStyle: () => ({}) });
+        vi.stubGlobal("XMLSerializer", class { serializeToString() { return ""; } });
+        vi.stubGlobal("Image", class { onload = () => {}; set src(_: string) { this.onload(); } });
+        const meta = { title: "Glucose Timeline", startDate: "2026-10-13T00:41:00", endDate: "2026-10-27T00:41:00", timezone: "utc", avgGlucose: 132, recordCount: 4019, liveCount: 13, env: "production" } as const;
+        await exportChartPng({ querySelector: () => svg } as unknown as HTMLDivElement, "production", meta);
+        return { image: [canvas.width, canvas.height], ...top };
+      };
+      expect(await save(900)).toEqual({ image: [1800, 800], chart: 80, text: 80 });
+      expect(await save(300)).toEqual({ image: [600, 952], chart: 156, text: 156 });
+    });
   });
 });
