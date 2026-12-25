@@ -1,19 +1,34 @@
 import { cloneElement, createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { TOUCH_MARKS } from "@/lib/export";
 
 // Recharts animates by default only where it finds a browser. With this it does
 // here too, so a series that ignores `animate` can't pass for a finished one.
 vi.stubGlobal("window", { document: { createElement: () => ({}) }, setTimeout });
 
 let animate: boolean;
+let touched = false;
 vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: () => ({ box: null, animate }) }));
 vi.mock("recharts", async (original) => ({
   ...(await original<typeof import("recharts")>()),
   // The real one measures the page.
-  ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) =>
-    cloneElement(children, { width: 900, height: 320 }),
+  ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) => {
+    const chart = cloneElement(children, { width: 900, height: 320 });
+    return touched ? withFingerOn(chart) : chart;
+  },
 }));
+/** The same chart as a finger leaves it. Recharts keeps that in its own state, which only a real touch sets. */
+function withFingerOn(chart: ReactElement<any, any>) {
+  const { type: Chart, props } = chart.type.render(chart.props, null);
+  class Touched extends Chart {
+    static getDerivedStateFromProps(next: unknown, state: unknown) {
+      const at = { isTooltipActive: true, activeTooltipIndex: 40, activeCoordinate: { x: 300, y: 100 }, activePayload: [] };
+      return { ...Chart.getDerivedStateFromProps(next, state), ...at };
+    }
+  }
+  return createElement(Touched as any, props);
+}
 const { EgvChart } = await import("./EgvChart");
 const { AverageDayChart } = await import("./AverageDayChart");
 
@@ -54,5 +69,26 @@ describe("a chart that has been told to finish, as the PNG export does", () => {
   it("shows the whole average day, with the limits still dashed", () => {
     expect(draw(averageDay, true)).toEqual({ clippedAreas: 2, lines: ["0px 0px"], limits: ["4 4"] });
     expect(draw(averageDay, false)).toEqual({ clippedAreas: 0, lines: ["solid"], limits: ["4 4"] });
+  });
+});
+
+describe("a chart that has been touched", () => {
+  const svg = (chart: ReactElement, finger: boolean) => {
+    animate = false;
+    touched = finger;
+    // Recharts numbers each chart it draws.
+    return /<svg.*<\/svg>/s.exec(renderToStaticMarkup(chart))![0].replace(/recharts\d+-/g, "");
+  };
+  /** What's left of some markup when a list of classes is taken out, as the export does. */
+  const without = (markup: string, classes: string) =>
+    classes.split(", ").reduce(
+      (left, name) => left.replace(new RegExp(`<(\\w+) [^>]*class="[^"]*${name.slice(1)}"[^>]*>.*?</\\1>`, "g"), ""),
+      markup
+    );
+
+  // The names in TOUCH_MARKS are Recharts' own, so an update could change them.
+  it.each([["timeline", timeline], ["average day", averageDay]])("shows nothing new on the %s but the marks the PNG leaves out", (_, chart) => {
+    expect(svg(chart, true)).not.toBe(svg(chart, false));
+    expect(without(svg(chart, true), TOUCH_MARKS)).toBe(svg(chart, false));
   });
 });

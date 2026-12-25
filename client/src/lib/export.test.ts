@@ -42,7 +42,7 @@ vi.stubGlobal("document", {
 });
 
 // Now import the module after mocks are in place
-const { exportChartPng, exportCsv, exportJson } = await import("./export");
+const { exportChartPng, exportCsv, exportJson, TOUCH_MARKS } = await import("./export");
 
 const sampleRecords = [
   {
@@ -190,7 +190,7 @@ describe("export utilities", () => {
   describe("exportChartPng", () => {
     // An SVG drawn through an <img> can't use the page's web fonts, so any text
     // left in it is saved in Times.
-    it("leaves no text in the SVG, and draws it on the canvas in the page's font", async () => {
+    it("leaves no text or touch marks in the SVG, and draws the text on the canvas in the page's font", async () => {
       const did: string[] = [];
       const text = (textContent: string, x: number) => ({
         textContent,
@@ -201,7 +201,8 @@ describe("export utilities", () => {
         remove: () => did.push(`take out ${textContent}`),
       });
       const texts = [text("12 AM", 40), text("3 AM", 140)];
-      const copy = { setAttribute() {}, insertBefore() {}, querySelectorAll: (selector: string) => (selector.startsWith("text") ? texts : []), remove: () => did.push("copy out of the page") };
+      const marks = [{ remove: () => did.push("take out a touch mark") }];
+      const copy = { setAttribute() {}, insertBefore() {}, querySelectorAll: (selector: string) => (selector === TOUCH_MARKS ? marks : selector.startsWith("text") ? texts : []), remove: () => did.push("copy out of the page") };
       const svg = { cloneNode: () => copy, getBoundingClientRect: () => ({ width: 900, height: 320 }), after: () => did.push("copy into the page") };
       const ctx = {
         font: "", scale() {}, fillRect() {}, save() {}, restore() {}, translate() {}, transform() {},
@@ -217,7 +218,7 @@ describe("export utilities", () => {
       expect(await exportChartPng({ querySelector: () => svg } as unknown as HTMLDivElement, "sandbox")).toBe(true);
       const font = `400 11px "Fira Code", 'Courier New', monospace`;
       expect(did).toEqual([
-        "copy into the page", "take out 12 AM", "take out 3 AM", "copy out of the page",
+        "take out a touch mark", "copy into the page", "take out 12 AM", "take out 3 AM", "copy out of the page",
         "save the SVG", "draw the SVG", `write 12 AM at 40,300 in ${font}`, `write 3 AM at 140,300 in ${font}`,
       ]);
       expect(mockClick).toHaveBeenCalledOnce();

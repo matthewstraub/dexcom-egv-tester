@@ -115,6 +115,13 @@ export function exportJson(data: unknown, env: string) {
   downloadBlob(blob, `dexcom-egvs_${env}_${fileTimestamp()}.json`);
 }
 
+/**
+ * The line and dots that mark the reading under a finger or the mouse. They're
+ * left out of the PNG: the box that says what they mean isn't part of the SVG,
+ * and a finger leaves them behind, even one that was only scrolling past.
+ */
+export const TOUCH_MARKS = ".recharts-tooltip-cursor, .recharts-active-dot";
+
 /** A piece of the chart's text: where the page put it, and how it looks. */
 interface ChartText {
   text: string;
@@ -286,6 +293,8 @@ export async function exportChartPng(
     // Set explicit dimensions on the cloned SVG
     clonedSvg.setAttribute("width", String(chartWidth));
     clonedSvg.setAttribute("height", String(chartHeight));
+
+    clonedSvg.querySelectorAll(TOUCH_MARKS).forEach((el) => el.remove());
 
     // Add a dark background to the SVG
     const bgRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");

@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.15  
+**Version**: 2.16  
 **Last Updated**: December 25, 2026
 
 ---
@@ -337,6 +337,8 @@ The PNG export includes a header above the chart containing: the chart's name ("
 
 **Chart text**: an SVG drawn through an `<img>` can't use the page's web fonts, so any text left in it would be saved in the browser's default serif. The export takes the text out of its copy of the chart and draws it on the canvas, which can use them, in the same place, size and colour as on the page (`takeText` in `client/src/lib/export.ts`).
 
+**Touch marks**: touching a chart, or pointing at it, marks the nearest reading with a vertical line and a dot. They go when the mouse leaves the chart, but a finger leaves them behind, even one that was only scrolling past. The box that explains them isn't part of the SVG, so in the image they'd look like part of the data. The export takes them out of its copy, and the page keeps them (`TOUCH_MARKS` in `client/src/lib/export.ts`). It finds them by Recharts' own class names, so `finishedChart.test.ts` checks that they still cover everything a touch adds.
+
 ### 7.5 Apple Health Correlations (removed)
 
 Removed in October 2026. Opening the tab made the server load the entire stored import in one response, and on Render's free instance that ran out of memory: replayed on ~284,000 synthetic rows, the `appleHealth.buckets` response alone needed ~430MB at its peak, most of it in superjson serialization. The feature wasn't being used, so it went rather than being rebuilt.
@@ -514,7 +516,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 197 tests across seventeen files:
+There are 199 tests across seventeen files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -531,12 +533,12 @@ There are 197 tests across seventeen files:
 | `client/src/lib/dayProfile.test.ts` | 15 | Percentiles, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
 | `client/src/lib/chartAxis.test.ts` | 18 | Vertical range widening, tick steps, where the shading starts, where a band changes colour, and the draw timings that start the live tail where the official line ends and the shading after both |
 | `client/src/lib/queryWindow.test.ts` | 5 | The default 24-hour window and its rounding to the minute, the quick ranges staying within Dexcom's 30 days, and Sandbox windows ending at the newest reading |
-| `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, and the image growing to fit its header |
-| `client/src/components/finishedChart.test.ts` | 2 | A chart told to finish is drawn whole, with the live readings and the limits still dashed, on the timeline and the average day |
+| `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, its touch marks being left out, and the image growing to fit its header |
+| `client/src/components/finishedChart.test.ts` | 4 | On the timeline and the average day: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **195 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **197 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 
