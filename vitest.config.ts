@@ -11,6 +11,8 @@ export default defineConfig({
       "@shared": path.resolve(templateRoot, "shared"),
     },
   },
+  // As the app's React plugin does, so tests can import components.
+  esbuild: { jsx: "automatic" },
   test: {
     environment: "node",
     include: ["server/**/*.test.ts", "server/**/*.spec.ts", "client/**/*.test.ts", "client/**/*.spec.ts"],

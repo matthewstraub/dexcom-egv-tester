@@ -115,6 +115,42 @@ export function exportJson(data: unknown, env: string) {
   downloadBlob(blob, `dexcom-egvs_${env}_${fileTimestamp()}.json`);
 }
 
+/** A piece of the chart's text: where the page put it, and how it looks. */
+interface ChartText {
+  text: string;
+  /** The start of its baseline, in its own coordinates. */
+  x: number;
+  y: number;
+  /** From those coordinates, which may be tilted, to the chart's. */
+  matrix: DOMMatrix;
+  font: string;
+  fill: string;
+}
+
+/**
+ * Take the text out of a copy of the chart, for the canvas to draw instead. An
+ * SVG drawn through an <img> can't use the page's web fonts, so any text left in
+ * it would be saved in the browser's default serif. The canvas can use them.
+ */
+function takeText(svg: SVGSVGElement): ChartText[] {
+  const taken = Array.from(svg.querySelectorAll<SVGTextContentElement>("text, tspan"))
+    .filter((el) => el.childElementCount === 0 && el.getNumberOfChars() > 0)
+    .map((el) => {
+      const { x, y } = el.getStartPositionOfChar(0);
+      const style = window.getComputedStyle(el);
+      return {
+        text: el.textContent ?? "",
+        x,
+        y,
+        matrix: el.getCTM()!,
+        font: `${style.fontWeight} ${style.fontSize} ${style.fontFamily}, 'Courier New', monospace`,
+        fill: style.fill,
+      };
+    });
+  svg.querySelectorAll("text").forEach((el) => el.remove());
+  return taken;
+}
+
 export interface ChartExportMeta {
   /** The chart's name, as in "Glucose Timeline". */
   title: string;
@@ -151,6 +187,9 @@ export function chartHeaderText(meta: ChartExportMeta) {
 /**
  * Export the chart as a PNG image using the SVG inside the chart container.
  * Adds a header with date range, start/end dates, and average glucose.
+ *
+ * It saves whatever is drawn at that moment, so finish the chart first
+ * (`ChartHandle.finish`).
  */
 export async function exportChartPng(
   chartContainerRef: HTMLDivElement | null,
@@ -182,20 +221,15 @@ export async function exportChartPng(
     bgRect.setAttribute("fill", "#1a1b26");
     clonedSvg.insertBefore(bgRect, clonedSvg.firstChild);
 
-    // Inline computed styles for text elements
-    const textElements = clonedSvg.querySelectorAll("text, tspan");
-    textElements.forEach((el) => {
-      const htmlEl = el as SVGElement;
-      const origEl = svgElement.querySelector(
-        `${el.tagName}${el.getAttribute("x") ? `[x="${el.getAttribute("x")}"]` : ""}`
-      );
-      if (origEl) {
-        const computed = window.getComputedStyle(origEl);
-        htmlEl.style.fill = computed.fill || "oklch(0.45 0.02 264)";
-        htmlEl.style.fontSize = computed.fontSize || "11px";
-        htmlEl.style.fontFamily = computed.fontFamily || "'Fira Code', monospace";
-      }
-    });
+    // Text is only laid out while it's in the page, so the copy goes in beside
+    // the original. It's out again before the browser next paints.
+    let labels: ChartText[];
+    svgElement.after(clonedSvg);
+    try {
+      labels = takeText(clonedSvg);
+    } finally {
+      clonedSvg.remove();
+    }
 
     // Serialize the SVG
     const serializer = new XMLSerializer();
@@ -265,6 +299,17 @@ export async function exportChartPng(
         // Draw chart below header
         ctx.drawImage(img, 0, headerHeight, chartWidth, chartHeight);
         URL.revokeObjectURL(svgUrl);
+
+        // Draw its text back where it was
+        for (const { text, x, y, matrix: m, font, fill } of labels) {
+          ctx.save();
+          ctx.translate(0, headerHeight);
+          ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+          ctx.font = font;
+          ctx.fillStyle = fill;
+          ctx.fillText(text, x, y);
+          ctx.restore();
+        }
 
         canvas.toBlob((blob) => {
           if (blob) {
