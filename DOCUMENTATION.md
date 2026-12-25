@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.13  
+**Version**: 2.14  
 **Last Updated**: December 24, 2026
 
 ---
@@ -238,7 +238,8 @@ The table below maps each significant file to its responsibility in the applicat
 | `client/src/components/ChartRangeControl.tsx` | Admin-only popover for setting the charts' vertical range (§7.3) |
 | `client/src/lib/chartAxis.ts` | The charts' vertical range and ticks, where their shading starts and changes colour, and the timings that draw the timeline's official and live series as one stroke, then the shading |
 | `client/src/lib/queryWindow.ts` | The query windows: the last 24 hours by default, the quick ranges (`RANGE_PRESETS`), and Dexcom's 30-day limit |
-| `client/src/lib/export.ts` | Export utilities — CSV (with a `source` column), JSON, and PNG (SVG-to-Canvas) export of the chart on screen. `chartHeaderText()` builds the PNG header's text, reading the query window as UTC |
+| `client/src/lib/export.ts` | Export utilities — CSV (with a `source` column), JSON, and PNG (SVG-to-Canvas) export of the chart on screen, its text drawn by the canvas (§7.4). `chartHeaderText()` builds the PNG header's text, reading the query window as UTC |
+| `client/src/hooks/useFinishableChart.ts` | Has a chart finish drawing at once, for the PNG export; used by the timeline and the average day (§7.4) |
 | `render.yaml` | Render deployment configuration (Infrastructure as Code) |
 | `DEPLOY.md` | Step-by-step deployment guide for Render + TiDB Cloud |
 
@@ -294,7 +295,7 @@ The summary sits above the chart, except on a phone (under 640px), where it woul
 
 **Vertical range**: 40–350 mg/dL unless an admin has set another, using the range button (with a sliders icon) in the corner of the chart's card. It applies to the timeline and the average day. The setting is stored on the server (§4.4), so it applies to everyone, and is limited to 0–500 mg/dL with at least 50 between the ends. The axis still widens to fit any reading or band outside the range, so nothing is ever clipped. Ticks fall on round numbers: every 25, 50 or 100 mg/dL, depending on the span.
 
-**Draw-in**: the timeline animates in left to right as one stroke. The solid official line takes its share of the 1.5 seconds, and the dashed live tail starts where it ends (`drawTimings` in `client/src/lib/chartAxis.ts`). Left to Recharts' defaults, each series would animate along its own path at once, so the short live tail at the right edge appeared before the rest. The shading then sweeps in over another half second. That happens once: when a new live reading arrives later, the shading follows the line straight away.
+**Draw-in**: the timeline animates in left to right as one stroke. The solid official line takes its share of the 1.5 seconds, and the dashed live tail starts where it ends (`drawTimings` in `client/src/lib/chartAxis.ts`). Left to Recharts' defaults, each series would animate along its own path at once, so the short live tail at the right edge appeared before the rest. The shading then sweeps in over another half second. That happens once: when a new live reading arrives later, the shading follows the line straight away. Exporting a PNG finishes the drawing at once (§7.4).
 
 **Shading**: on the timeline, each side is an area between the line and its threshold, filled by a gradient with a hard stop at the threshold (`excursionGradientOffset` in `client/src/lib/chartAxis.ts`). The fill therefore follows the line's own curve and ends exactly at 80 or 180. The limits come from `GLUCOSE_LIMITS`, which also sets the threshold lines, the reading colours and the time-in-range bands, so they can't drift apart.
 
@@ -329,6 +330,10 @@ Three export formats are available once EGV data is loaded:
 | **PNG** | The chart on screen, timeline or average day, with a metadata header (date range, average glucose, record count) rendered at 2x resolution via SVG-to-Canvas. The statistics have no chart to export | `dexcom-chart_<env>_<timestamp>.png` |
 
 The PNG export includes a header above the chart containing: the chart's name ("Glucose Timeline" or "Average Day") with the timezone label, the average glucose value (color-coded by range), formatted start and end dates, the date range duration (hours or days), the total record count (and how many are live), and the environment label (Production or Sandbox).
+
+**Always the finished chart**: the image shows the whole chart, even when PNG is pressed while it's still drawing in. Recharts also glides a chart from its old shape to its new one whenever the data or its size changes, such as on switching between UTC and local time, so a copy taken then would show the old curve on the new axes. Nothing in that copy says where the glide will end, so it can't be put right afterwards. The export has the chart finish first instead (`finish()` in `client/src/hooks/useFinishableChart.ts`), which redraws it at once with animation off, on the page as well. This only works if every series has `isAnimationActive={animate}`; `finishedChart.test.ts` fails if one doesn't.
+
+**Chart text**: an SVG drawn through an `<img>` can't use the page's web fonts, so any text left in it would be saved in the browser's default serif. The export takes the text out of its copy of the chart and draws it on the canvas, which can use them, in the same place, size and colour as on the page (`takeText` in `client/src/lib/export.ts`).
 
 ### 7.5 Apple Health Correlations (removed)
 
@@ -507,7 +512,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 190 tests across sixteen files:
+There are 193 tests across seventeen files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -524,11 +529,12 @@ There are 190 tests across sixteen files:
 | `client/src/lib/dayProfile.test.ts` | 15 | Percentiles, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
 | `client/src/lib/chartAxis.test.ts` | 18 | Vertical range widening, tick steps, where the shading starts, where a band changes colour, and the draw timings that start the live tail where the official line ends and the shading after both |
 | `client/src/lib/queryWindow.test.ts` | 5 | The default 24-hour window and its rounding to the minute, the quick ranges staying within Dexcom's 30 days, and Sandbox windows ending at the newest reading |
-| `client/src/lib/export.test.ts` | 11 | CSV / JSON / PNG export helpers, including the `source` column |
+| `client/src/lib/export.test.ts` | 12 | CSV / JSON / PNG export helpers, including the `source` column, and the PNG's chart text being drawn by the canvas in the page's font |
+| `client/src/components/finishedChart.test.ts` | 2 | A chart told to finish is drawn whole, with the live readings and the limits still dashed, on the timeline and the average day |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **188 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **191 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 

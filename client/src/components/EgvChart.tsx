@@ -15,6 +15,7 @@ import { CHART_RANGE_DEFAULT, type TimezoneMode } from "../../../shared/const";
 import { formatTime, formatDateTime, formatDateTimeShort } from "@/lib/timezone";
 import { GLUCOSE_LIMITS, getGlucoseColor, TREND_ARROWS } from "@/lib/glucose";
 import { drawTimings, excursionGradientOffset, yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
+import { useFinishableChart, type ChartHandle } from "@/hooks/useFinishableChart";
 
 /** Excursion shading, in the colours of high and low readings. */
 const HIGH_SHADE = { color: "oklch(0.75 0.15 60)", opacity: 0.35 };
@@ -42,7 +43,7 @@ interface EgvChartProps {
   yRange?: ChartRange;
 }
 
-export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvChart({ records, timezone, yRange = CHART_RANGE_DEFAULT }, ref) {
+export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart({ records, timezone, yRange = CHART_RANGE_DEFAULT }, ref) {
   // Official and live readings are drawn as separate series: `value` (solid)
   // and `liveValue` (dashed). The last official point carries both, so the
   // dashed line picks up exactly where the solid one ends.
@@ -104,6 +105,7 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
   // new live reading) follow the line at once rather than replaying that
   // delay. A ref, not state: flipping it mustn't re-render 8,000 points.
   const shadingDrawn = useRef(false);
+  const { box, animate } = useFinishableChart(ref, chartData);
 
   if (chartData.length === 0) {
     return (
@@ -114,7 +116,7 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
   }
 
   return (
-    <div className="w-full h-80" ref={ref}>
+    <div className="w-full h-80" ref={box}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
           <defs>
@@ -225,6 +227,7 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
               activeDot={false}
               tooltipType="none"
               legendType="none"
+              isAnimationActive={animate}
               animationBegin={shadingDrawn.current ? 0 : draw.shading.begin}
               animationDuration={draw.shading.duration}
               animationEasing={draw.shading.easing}
@@ -237,6 +240,7 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
             stroke="oklch(0.72 0.15 180)"
             strokeWidth={2}
             dot={false}
+            isAnimationActive={animate}
             animationBegin={draw.official.begin}
             animationDuration={draw.official.duration}
             animationEasing={draw.official.easing}
@@ -255,6 +259,7 @@ export const EgvChart = forwardRef<HTMLDivElement, EgvChartProps>(function EgvCh
             strokeWidth={2}
             strokeDasharray="5 4"
             dot={false}
+            isAnimationActive={animate}
             animationBegin={draw.live.begin}
             animationDuration={draw.live.duration}
             animationEasing={draw.live.easing}

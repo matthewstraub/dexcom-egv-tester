@@ -29,6 +29,7 @@ import {
   Lock, LogOut, ShieldCheck,
 } from "lucide-react";
 import { exportCsv, exportJson, exportChartPng, type ChartExportMeta } from "@/lib/export";
+import type { ChartHandle } from "@/hooks/useFinishableChart";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { DexcomEnv, TimezoneMode } from "../../../shared/const";
@@ -254,7 +255,7 @@ function sandboxWindowInputs(endSystemTime: string, tz: TimezoneMode, hours = DE
 }
 
 export default function Home() {
-  const chartRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<ChartHandle>(null);
   const [activeTab, setActiveTab] = useState("data");
   // A tab named in the URL (e.g. after unlocking) wins over the automatic choice.
   const requestedTab = useRef<string | null>(null);
@@ -488,7 +489,8 @@ export default function Home() {
 
   const handleExportChart = async () => {
     // Exports the chart on screen; the statistics, and a range too short for the average day, have none.
-    if (!chartRef.current) { toast.error("There's no chart to export in this view"); return; }
+    const chart = chartRef.current?.finish();
+    if (!chart) { toast.error("There's no chart to export in this view"); return; }
     const meta: ChartExportMeta = {
       title: view === "average" ? "Average Day" : "Glucose Timeline",
       startDate: apiStartDate,
@@ -499,7 +501,7 @@ export default function Home() {
       liveCount,
       env: dexcomEnv,
     };
-    const success = await exportChartPng(chartRef.current, dexcomEnv, meta);
+    const success = await exportChartPng(chart, dexcomEnv, meta);
     if (success) toast.success("Chart exported as PNG");
     else toast.error("Failed to export chart");
   };

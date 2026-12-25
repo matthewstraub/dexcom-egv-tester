@@ -17,6 +17,7 @@ import { averageDay, PROFILE_STEADY_DAYS, type DayPoint } from "@/lib/dayProfile
 import { BAND_COLORS, GLUCOSE_LIMITS as L, getGlucoseColor } from "@/lib/glucose";
 import type { GlucoseRecord } from "@/lib/glucoseStats";
 import { formatHour, formatTimeOfDay } from "@/lib/timezone";
+import { useFinishableChart, type ChartHandle } from "@/hooks/useFinishableChart";
 
 /** The timeline's teal while in range, and the colours of high and low readings beyond the limits. */
 const FILL = { high: BAND_COLORS.high, inRange: "oklch(0.72 0.15 180)", low: BAND_COLORS.low } as const;
@@ -69,7 +70,7 @@ interface AverageDayChartProps {
  * Every day in the range laid over one 24-hour clock: what glucose is usually
  * like at each time of day, and how much it varies.
  */
-export const AverageDayChart = forwardRef<HTMLDivElement, AverageDayChartProps>(function AverageDayChart(
+export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(function AverageDayChart(
   { records, timezone, yRange, days },
   ref
 ) {
@@ -80,6 +81,7 @@ export const AverageDayChart = forwardRef<HTMLDivElement, AverageDayChartProps>(
   }, [points, yRange.min, yRange.max]);
   // Plain characters only, so url(#id) also resolves in the exported PNG.
   const gradientId = "day" + useId().replace(/[^A-Za-z0-9_-]/g, "");
+  const { box, animate } = useFinishableChart(ref, points);
 
   if (points.every((p) => p.count === 0)) {
     return (
@@ -91,7 +93,7 @@ export const AverageDayChart = forwardRef<HTMLDivElement, AverageDayChartProps>(
 
   return (
     <div>
-      <div className="w-full h-80" ref={ref}>
+      <div className="w-full h-80" ref={box}>
         <ResponsiveContainer width="100%" height="100%">
           {/* The right margin fits half of the closing "12 AM". Without it, Recharts drops most of the labels. */}
           <ComposedChart data={points} margin={{ top: 10, right: 22, left: 0, bottom: 0 }}>
@@ -156,6 +158,7 @@ export const AverageDayChart = forwardRef<HTMLDivElement, AverageDayChartProps>(
               fillOpacity={1}
               dot={false}
               activeDot={false}
+              isAnimationActive={animate}
               animationDuration={700}
             />
             <Area
@@ -166,6 +169,7 @@ export const AverageDayChart = forwardRef<HTMLDivElement, AverageDayChartProps>(
               fillOpacity={1}
               dot={false}
               activeDot={false}
+              isAnimationActive={animate}
               animationDuration={700}
             />
             <Line
@@ -175,6 +179,7 @@ export const AverageDayChart = forwardRef<HTMLDivElement, AverageDayChartProps>(
               strokeWidth={2}
               dot={false}
               activeDot={{ r: 4, fill: MEDIAN, stroke: "oklch(0.16 0.014 264)", strokeWidth: 2 }}
+              isAnimationActive={animate}
               animationDuration={700}
             />
           </ComposedChart>
