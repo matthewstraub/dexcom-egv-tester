@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { averageDay, quantile, statsByHour, statsByWeekday } from "./dayProfile";
+import { averageDay, quantile, statsByHour, statsByWeekday, wallClock } from "./dayProfile";
 import { summarizeGlucose, usableReadings, valueStats } from "./glucoseStats";
 import { formatHour, formatTimeOfDay, formatWeekday } from "./timezone";
 
@@ -34,6 +34,16 @@ describe("quantile", () => {
     expect(quantile([10, 20, 30], 0)).toBe(10);
     expect(quantile([10, 20, 30], 1)).toBe(30);
     expect(quantile([99], 0.05)).toBe(99);
+  });
+});
+
+describe("wallClock", () => {
+  it("gives the time of day and weekday on the clock being shown", () => {
+    const time = START + 17.25 * HOUR + 30_000; // 17:15:30 on Sunday, UTC
+    expect(wallClock(time, "utc")).toEqual({ minute: 17 * 60 + 15.5, weekday: 0 });
+    expect(wallClock(time, "local")).toEqual({ minute: 12 * 60 + 15.5, weekday: 0 });
+    // In summer, New York is four hours behind UTC instead of five.
+    expect(wallClock(Date.UTC(2026, 6, 1, 17, 15, 30), "local")).toEqual({ minute: 13 * 60 + 15.5, weekday: 3 });
   });
 });
 

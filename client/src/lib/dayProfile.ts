@@ -33,7 +33,7 @@ export interface DayPoint {
 }
 
 /** Minutes after midnight and weekday (0 = Sunday) on the clock being shown. */
-function wallClock(time: number, timezone: TimezoneMode): { minute: number; weekday: number } {
+export function wallClock(time: number, timezone: TimezoneMode): { minute: number; weekday: number } {
   const d = new Date(time);
   return timezone === "utc"
     ? { minute: d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60, weekday: d.getUTCDay() }

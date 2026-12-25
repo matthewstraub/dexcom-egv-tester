@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import { AlertTriangle, Radio } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useNow } from "@/hooks/useNow";
 import { getGlucoseColor, TREND_ARROWS } from "@/lib/glucose";
 import { formatTime } from "@/lib/timezone";
 import type { TimezoneMode } from "../../../shared/const";
@@ -12,16 +12,6 @@ type LiveResult = inferRouterOutputs<AppRouter>["dexcom"]["latest"];
 
 /** A reading older than this is called out as stale. Share normally updates every 5 min. */
 const STALE_AFTER_MIN = 15;
-
-/** Re-render on a timer so "N min ago" stays right between refetches. */
-function useNow(intervalMs: number) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(id);
-  }, [intervalMs]);
-  return now;
-}
 
 function describeAge(minutes: number): string {
   if (minutes < 1) return "just now";
