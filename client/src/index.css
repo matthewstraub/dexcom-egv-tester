@@ -99,6 +99,22 @@
   input[type="radio"]:not(:disabled) {
     @apply cursor-pointer;
   }
+
+  /*
+   * Safari on iPhones and iPads adds a date box's padding and border on top of its
+   * full width, so it sticks out and covers its neighbour. The first rule gives it
+   * the size it has in other browsers. The date would then wrap onto two lines where
+   * the boxes first sit side by side, so the second keeps it on one. Other browsers
+   * don't support -webkit-touch-callout, so they skip both.
+   */
+  @supports (-webkit-touch-callout: none) {
+    input[type="datetime-local"] {
+      appearance: none;
+    }
+    input[type="datetime-local"]::-webkit-date-and-time-value {
+      white-space: nowrap;
+    }
+  }
 }
 
 @layer components {
