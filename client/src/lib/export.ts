@@ -164,6 +164,10 @@ export interface ChartExportMeta {
   env: string;
 }
 
+/** Between the PNG header's two dates, and between its other facts. Its lines can break at these. */
+const ARROW = "  \u2192  ";
+const DOT = "  \u00B7  ";
+
 /**
  * The text lines of the PNG header. The window arrives as UTC without a "Z"
  * ("2026-10-13T00:41:00"), straight from the date inputs. It must be parsed as
@@ -179,9 +183,78 @@ export function chartHeaderText(meta: ChartExportMeta) {
   return {
     title: `${meta.title} (${tzLabel})`,
     avg: meta.avgGlucose !== null ? `Avg: ${Math.round(meta.avgGlucose)} mg/dL` : null,
-    window: `${formatDateTime(start, meta.timezone)}  \u2192  ${formatDateTime(end, meta.timezone)}`,
-    stats: `Range: ${rangeLabel}  \u00B7  ${meta.recordCount.toLocaleString()} records${meta.liveCount ? ` (${meta.liveCount} live)` : ""}  \u00B7  ${meta.env === "production" ? "Production" : "Sandbox"}`,
+    window: formatDateTime(start, meta.timezone) + ARROW + formatDateTime(end, meta.timezone),
+    stats: [
+      `Range: ${rangeLabel}`,
+      `${meta.recordCount.toLocaleString()} records${meta.liveCount ? ` (${meta.liveCount} live)` : ""}`,
+      meta.env === "production" ? "Production" : "Sandbox",
+    ].join(DOT),
   };
+}
+
+const HEADER_PADDING = 24;
+const HEADER_FONTS = {
+  title: "bold 16px 'Fira Code', 'Courier New', monospace",
+  avg: "bold 15px 'Fira Code', 'Courier New', monospace",
+  details: "12px 'Fira Code', 'Courier New', monospace",
+};
+
+/**
+ * Where each piece of the PNG header goes on a chart `width` wide. With enough
+ * room that's three lines: the title, with the average at the far right, then
+ * the dates, then the counts. On a phone the average moves under the title, and
+ * the other two break between facts, never inside one. Where one fact alone is
+ * too wide, as a UTC date is at 320px, `scale` is how much smaller to draw it all.
+ */
+export function layOutChartHeader(
+  meta: ChartExportMeta,
+  width: number,
+  measure: (text: string, font: string) => number
+) {
+  const text = chartHeaderText(meta);
+  const room = width - 2 * HEADER_PADDING;
+
+  /** Break a line at its separators, where it would be too wide. `mark` stays behind at a break. */
+  const wrap = (line: string, separator: string, mark = "") => {
+    const [first, ...rest] = line.split(separator);
+    const lines = [first];
+    for (const fact of rest) {
+      const last = lines.length - 1;
+      const longer = lines[last] + separator + fact;
+      if (measure(longer, HEADER_FONTS.details) <= room) {
+        lines[last] = longer;
+      } else {
+        lines[last] += mark;
+        lines.push(fact);
+      }
+    }
+    return lines;
+  };
+
+  let y = 28;
+  const pieces = [{ text: text.title, x: HEADER_PADDING, y, font: HEADER_FONTS.title, fill: "#c0caf5" }];
+  if (meta.avgGlucose !== null && text.avg) {
+    const avgWidth = measure(text.avg, HEADER_FONTS.avg);
+    const beside = measure(text.title, HEADER_FONTS.title) + HEADER_PADDING + avgWidth <= room;
+    if (!beside) y += 22;
+    pieces.push({
+      text: text.avg,
+      x: beside ? width - HEADER_PADDING - avgWidth : HEADER_PADDING,
+      y,
+      font: HEADER_FONTS.avg,
+      fill: meta.avgGlucose < 80 ? "#f7768e" : meta.avgGlucose <= 180 ? "#9ece6a" : "#e0af68",
+    });
+  }
+  y += 22;
+  for (const line of [...wrap(text.window, ARROW, ARROW.trimEnd()), ...wrap(text.stats, DOT)]) {
+    pieces.push({ text: line, x: HEADER_PADDING, y, font: HEADER_FONTS.details, fill: "#565f89" });
+    y += 18;
+  }
+
+  const widest = Math.max(...pieces.map((piece) => measure(piece.text, piece.font)));
+  const scale = Math.min(1, width / (widest + 2 * HEADER_PADDING));
+  // It ends 12px below the last line, on a whole pixel so the chart under it stays sharp.
+  return { pieces, scale, height: Math.ceil((y - 6) * scale) };
 }
 
 /**
@@ -237,57 +310,47 @@ export async function exportChartPng(
     const svgBlob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
     const svgUrl = URL.createObjectURL(svgBlob);
 
-    // Calculate header height
-    const headerHeight = meta ? 80 : 0;
-    const padding = 24;
-    const totalWidth = chartWidth;
-    const totalHeight = chartHeight + headerHeight;
-
     // Render to canvas at 2x resolution for crisp output
     const scale = 2;
     const canvas = document.createElement("canvas");
-    canvas.width = totalWidth * scale;
-    canvas.height = totalHeight * scale;
     const ctx = canvas.getContext("2d");
     if (!ctx) return false;
-
-    ctx.scale(scale, scale);
 
     return new Promise<boolean>((resolve) => {
       const img = new Image();
       img.onload = () => {
+        // Laid out only now, so it's measured in the same font it's drawn in,
+        // and before the canvas gets its size, which depends on it
+        const header =
+          meta &&
+          layOutChartHeader(meta, chartWidth, (text, font) => {
+            ctx.font = font;
+            return ctx.measureText(text).width;
+          });
+        const headerHeight = header ? header.height : 0;
+        const totalWidth = chartWidth;
+        const totalHeight = chartHeight + headerHeight;
+        canvas.width = totalWidth * scale;
+        canvas.height = totalHeight * scale;
+        ctx.scale(scale, scale);
+
         // Draw dark background for entire canvas
         ctx.fillStyle = "#1a1b26";
         ctx.fillRect(0, 0, totalWidth, totalHeight);
 
         // Draw header if metadata provided
-        if (meta) {
-          const text = chartHeaderText(meta);
-
-          // Title line
-          ctx.fillStyle = "#c0caf5";
-          ctx.font = "bold 16px 'Fira Code', 'Courier New', monospace";
-          ctx.fillText(text.title, padding, 28);
-
-          // Average glucose (right-aligned)
-          if (meta.avgGlucose !== null && text.avg) {
-            const avgText = text.avg;
-            const avgColor = meta.avgGlucose < 80 ? "#f7768e" : meta.avgGlucose <= 180 ? "#9ece6a" : "#e0af68";
-            ctx.font = "bold 15px 'Fira Code', 'Courier New', monospace";
-            const avgWidth = ctx.measureText(avgText).width;
-            ctx.fillStyle = avgColor;
-            ctx.fillText(avgText, totalWidth - padding - avgWidth, 28);
+        if (header) {
+          ctx.save();
+          ctx.scale(header.scale, header.scale);
+          for (const { text, x, y, font, fill } of header.pieces) {
+            ctx.font = font;
+            ctx.fillStyle = fill;
+            ctx.fillText(text, x, y);
           }
-
-          // Date range line
-          ctx.fillStyle = "#565f89";
-          ctx.font = "12px 'Fira Code', 'Courier New', monospace";
-          ctx.fillText(text.window, padding, 50);
-
-          // Stats line
-          ctx.fillText(text.stats, padding, 68);
+          ctx.restore();
 
           // Separator line
+          const padding = HEADER_PADDING * header.scale;
           ctx.strokeStyle = "#2a2b3d";
           ctx.lineWidth = 1;
           ctx.beginPath();

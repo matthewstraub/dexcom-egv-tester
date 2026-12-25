@@ -1,7 +1,7 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.14  
-**Last Updated**: December 24, 2026
+**Version**: 2.15  
+**Last Updated**: December 25, 2026
 
 ---
 
@@ -238,7 +238,7 @@ The table below maps each significant file to its responsibility in the applicat
 | `client/src/components/ChartRangeControl.tsx` | Admin-only popover for setting the charts' vertical range (§7.3) |
 | `client/src/lib/chartAxis.ts` | The charts' vertical range and ticks, where their shading starts and changes colour, and the timings that draw the timeline's official and live series as one stroke, then the shading |
 | `client/src/lib/queryWindow.ts` | The query windows: the last 24 hours by default, the quick ranges (`RANGE_PRESETS`), and Dexcom's 30-day limit |
-| `client/src/lib/export.ts` | Export utilities — CSV (with a `source` column), JSON, and PNG (SVG-to-Canvas) export of the chart on screen, its text drawn by the canvas (§7.4). `chartHeaderText()` builds the PNG header's text, reading the query window as UTC |
+| `client/src/lib/export.ts` | Export utilities — CSV (with a `source` column), JSON, and PNG (SVG-to-Canvas) export of the chart on screen, its text drawn by the canvas (§7.4). `chartHeaderText()` builds the PNG header's text, reading the query window as UTC, and `layOutChartHeader()` fits it to the chart's width |
 | `client/src/hooks/useFinishableChart.ts` | Has a chart finish drawing at once, for the PNG export; used by the timeline and the average day (§7.4) |
 | `render.yaml` | Render deployment configuration (Infrastructure as Code) |
 | `DEPLOY.md` | Step-by-step deployment guide for Render + TiDB Cloud |
@@ -330,6 +330,8 @@ Three export formats are available once EGV data is loaded:
 | **PNG** | The chart on screen, timeline or average day, with a metadata header (date range, average glucose, record count) rendered at 2x resolution via SVG-to-Canvas. The statistics have no chart to export | `dexcom-chart_<env>_<timestamp>.png` |
 
 The PNG export includes a header above the chart containing: the chart's name ("Glucose Timeline" or "Average Day") with the timezone label, the average glucose value (color-coded by range), formatted start and end dates, the date range duration (hours or days), the total record count (and how many are live), and the environment label (Production or Sandbox).
+
+**Header layout**: the image is as wide as the chart, so the header is fitted to that width (`layOutChartHeader` in `client/src/lib/export.ts`). On a chart about 475px or wider, which means a screen of about 565px, it takes three lines: the title with the average at the far right, the dates, and everything else. On a phone the average goes under the title, the other two lines break between facts, and the image gets taller to make room. A date is never split: where one is wider than the chart, as UTC dates are on a 320px screen, the whole header is drawn slightly smaller instead. The text is measured at the moment it's drawn, so the widths are always those of the font in use, even if a web font has only just loaded or hasn't loaded at all.
 
 **Always the finished chart**: the image shows the whole chart, even when PNG is pressed while it's still drawing in. Recharts also glides a chart from its old shape to its new one whenever the data or its size changes, such as on switching between UTC and local time, so a copy taken then would show the old curve on the new axes. Nothing in that copy says where the glide will end, so it can't be put right afterwards. The export has the chart finish first instead (`finish()` in `client/src/hooks/useFinishableChart.ts`), which redraws it at once with animation off, on the page as well. This only works if every series has `isAnimationActive={animate}`; `finishedChart.test.ts` fails if one doesn't.
 
@@ -512,7 +514,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 193 tests across seventeen files:
+There are 197 tests across seventeen files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -524,17 +526,17 @@ There are 193 tests across seventeen files:
 | `server/dexcom.routers.test.ts` | 12 | Role checks on the `dexcom` procedures, their behaviour and date-range validation, and `auth.me` |
 | `server/dexcom.test.ts` | 7 | Every Dexcom request has a timeout, and failed token requests are logged as one line without the client secret or tokens |
 | `client/src/lib/glucose.test.ts` | 6 | The colour bands (every low red) and `parseUtc` |
-| `client/src/lib/chartHeader.test.ts` | 4 | The PNG header's text, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset |
+| `client/src/lib/chartHeader.test.ts` | 7 | The PNG header's text, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset, and its layout: the same as ever on a wide chart, stacked on a phone, and nothing overlapping, cut off or missing at any width |
 | `client/src/lib/glucoseStats.test.ts` | 15 | The summary's numbers: bands, mean, SD, CV, the 14-day rule for GMI, sensor coverage and gaps, and their formatting |
 | `client/src/lib/dayProfile.test.ts` | 15 | Percentiles, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
 | `client/src/lib/chartAxis.test.ts` | 18 | Vertical range widening, tick steps, where the shading starts, where a band changes colour, and the draw timings that start the live tail where the official line ends and the shading after both |
 | `client/src/lib/queryWindow.test.ts` | 5 | The default 24-hour window and its rounding to the minute, the quick ranges staying within Dexcom's 30 days, and Sandbox windows ending at the newest reading |
-| `client/src/lib/export.test.ts` | 12 | CSV / JSON / PNG export helpers, including the `source` column, and the PNG's chart text being drawn by the canvas in the page's font |
+| `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, and the image growing to fit its header |
 | `client/src/components/finishedChart.test.ts` | 2 | A chart told to finish is drawn whole, with the live readings and the limits still dashed, on the timeline and the average day |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **191 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **195 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 
