@@ -12,6 +12,13 @@ import { DEXCOM_BASE_URLS, type DexcomEnv } from "@shared/const";
 export const DEXCOM_TIMEOUT_MS = 20_000;
 
 /**
+ * Dexcom requests never follow a redirect. axios would by default, to any site,
+ * and a 307 or 308 sends the body on too: the client secret, with the refresh
+ * token or authorization code.
+ */
+const DEXCOM_MAX_REDIRECTS = 0;
+
+/**
  * A one-line description of a failed Dexcom request that is safe to log.
  * Never log the axios error itself: its config holds the request body, and for
  * the token endpoint that body carries the client secret and the refresh token
@@ -69,6 +76,7 @@ export async function exchangeCodeForTokens(code: string, redirectUri: string, e
     {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       timeout: DEXCOM_TIMEOUT_MS,
+      maxRedirects: DEXCOM_MAX_REDIRECTS,
     }
   );
   return response.data as {
@@ -95,6 +103,7 @@ export async function refreshAccessToken(refreshToken: string, env: DexcomEnv) {
     {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       timeout: DEXCOM_TIMEOUT_MS,
+      maxRedirects: DEXCOM_MAX_REDIRECTS,
     }
   );
   return response.data as {
@@ -242,6 +251,7 @@ export async function fetchEgvData(
       params: { startDate, endDate },
       headers: { Authorization: `Bearer ${accessToken}` },
       timeout: DEXCOM_TIMEOUT_MS,
+      maxRedirects: DEXCOM_MAX_REDIRECTS,
     }
   );
   return response.data;
@@ -257,6 +267,7 @@ export async function fetchDataRange(accessToken: string, env: DexcomEnv) {
     {
       headers: { Authorization: `Bearer ${accessToken}` },
       timeout: DEXCOM_TIMEOUT_MS,
+      maxRedirects: DEXCOM_MAX_REDIRECTS,
     }
   );
   return response.data;

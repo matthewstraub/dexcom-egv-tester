@@ -80,7 +80,8 @@ Without a `DATABASE_URL` the app still boots, but the EGV Data tab stays disable
 client/src/
   pages/            Home (tabs), NotFound
   components/       EgvChart, AverageDayChart, GlucoseStatsTable, GlucoseSummaryCard, LiveGlucoseCard, SegmentedControl, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
-  lib/              timezone, export, glucose, glucoseStats, dayProfile, mergeLiveReadings, chartAxis, queryWindow, trpc
+  lib/              timezone, export, glucose, glucoseStats, dayProfile, mergeLiveReadings, chartAxis, queryWindow, trpc, utils
+  hooks/            useFinishableChart, useNow, useComposition, useMobile, usePersistFn
 server/
   dexcom.ts         Dexcom service layer: tokens, refresh, API calls
   dexcomShare.ts    Dexcom Share client for live readings

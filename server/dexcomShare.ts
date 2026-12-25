@@ -243,6 +243,7 @@ export function createShareClient({
       // Never retry a failed sign-in on the next poll — see the module comment.
       accountId = null;
       sessionId = null;
+      const status = (err as any)?.response?.status;
       const rejected = gotResponse(err) || (err as Error)?.message === "rejected";
       if (rejected) rejectionsInARow++;
       const pauseMs = rejected
@@ -251,7 +252,7 @@ export function createShareClient({
       pausedUntil = now() + pauseMs;
       pauseReason = describeLoginFailure(err);
       console.warn(
-        `[Share] Sign-in failed (${shareErrorCode(err) ?? (rejected ? "rejected" : "unreachable")}); ` +
+        `[Share] Sign-in failed (${shareErrorCode(err) ?? (status ? `HTTP ${status}` : rejected ? "rejected" : "unreachable")}); ` +
           `pausing sign-in attempts for ${Math.round(pauseMs / 60_000)} minutes`
       );
       throw new Error(pauseReason);
@@ -304,6 +305,8 @@ const axiosPost: SharePost = async (path, body, params) => {
   const response = await axios.post(`${SHARE_BASE_URL}${path}`, body, {
     params,
     timeout: 10_000,
+    // Following a redirect could send the wearer's username and password to another site.
+    maxRedirects: 0,
     headers: { "Content-Type": "application/json", Accept: "application/json" },
   });
   return response.data;

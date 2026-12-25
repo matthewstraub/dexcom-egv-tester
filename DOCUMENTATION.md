@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.18  
+**Version**: 2.19  
 **Last Updated**: December 25, 2026
 
 ---
@@ -114,11 +114,12 @@ The official API delays data from the Dexcom mobile apps by one hour in the US a
 
 Share reaches back 24 hours at most (`minutes` ≤ 1440, `maxCount` ≤ 288), and the client always asks for all of it. Each reading has `WT`, `ST` and `DT` timestamps such as `Date(1691455258000)` — epoch milliseconds, with `DT` adding the phone's UTC offset — plus `Value` and a PascalCase `Trend`. `parseShareReadings()` converts them to the official record shape: `WT` becomes `systemTime`, `DT` becomes `displayTime`, `FortyFiveUp` becomes `fortyFiveUp`, and each record gets `source: "share"`. Share has no rate of change, so `trendRate` is `null`.
 
-Three rules protect the wearer's account:
+Four rules protect the wearer's account:
 
 - **No retrying a failed sign-in.** Dexcom locks an account after repeated failed sign-ins. A rejected sign-in therefore pauses all attempts for 15 minutes, doubling with each further rejection in a row up to 4 hours, and starting over after a success. If Dexcom couldn't be reached at all, the pause is 2 minutes. The live card shows the reason and when the next attempt will be. An expired session gets exactly one fresh sign-in and one retry.
 - **At most one Share read per minute per server.** Results are cached in memory for 60 seconds, and concurrent callers share one request however many tabs are open. The session is held in memory too, so a cold start signs in once.
 - **Credentials stay in the environment.** They are never logged, stored in the database, or sent to the browser.
+- **No following redirects.** One could send the username and password on to another site (§5). A redirected sign-in counts as a rejected one, since there's no telling what Dexcom did with it.
 
 `dexcom.latest` never throws. A Share problem comes back as data — `{ configured: true, readings, fetchedAt, error, retryAt? }`, with the last good readings if there are any — so it cannot take the EGV page down. With the variables unset it returns `{ configured: false }`, and the live card doesn't render.
 
@@ -198,6 +199,8 @@ The Dexcom OAuth2 flow follows the standard Authorization Code Grant pattern. Th
 
 **Timeouts**: every request to Dexcom gives up after 20 seconds (`DEXCOM_TIMEOUT_MS` in `server/dexcom.ts`), so an outage fails fast instead of holding requests and their memory open.
 
+**Redirects**: no request to Dexcom, Share's included, follows a redirect (`maxRedirects: 0`). By default axios follows one to any site, and a 307 or 308 takes the request's body along: the client secret and tokens, or the Share username and password. Dexcom answers these requests directly, so a redirect counts as a failure, and the log shows its status, such as `HTTP 307`. If Dexcom ever moves its API, change the address in `shared/const.ts`, or `server/dexcomShare.ts` for Share.
+
 **Error Handling**: If the token exchange fails (e.g., "max user count exceeded"), the backend extracts a human-readable error from Dexcom's response (which can come in multiple formats) and redirects with `?dexcom_error=<message>&env=<env>`. The frontend displays this as a toast notification.
 
 ---
@@ -208,7 +211,7 @@ The table below maps each significant file to its responsibility in the applicat
 
 | File Path | Responsibility |
 |-----------|---------------|
-| `server/dexcom.ts` | Core Dexcom service layer — OAuth URL generation, token exchange, token refresh, token storage/retrieval, EGV and data range API calls. Every request has a 20-second timeout, and `describeDexcomError()` turns failures into secret-free log lines |
+| `server/dexcom.ts` | Core Dexcom service layer — OAuth URL generation, token exchange, token refresh, token storage/retrieval, EGV and data range API calls. Every request has a 20-second timeout and refuses redirects (§5), and `describeDexcomError()` turns failures into secret-free log lines |
 | `server/dexcomRoutes.ts` | Express routes for the OAuth flow (`/api/dexcom/authorize`, `/api/dexcom/callback`) — admin only, with the `state` nonce check (§5) |
 | `server/routers.ts` | tRPC router definitions — `auth.me` / `auth.logout`, and the `dexcom.*` procedures (`status`, `disconnect`, `dataRange`, `egvs`, `latest`), each declared as viewer or admin; plus `settings.get` (viewer) and `settings.setChartRange` (admin) |
 | `server/settings.ts` | Site-wide settings in `app_settings` (§4.4): `getChartRange()` / `saveChartRange()` and the `chartRangeSchema` validation |
@@ -505,7 +508,7 @@ Render provides built-in logging. You can view server logs in the Render dashboa
 | `[Auth] VIEWER_PASSWORD and ADMIN_PASSWORD are identical` | Everyone who signs in gets admin — set two different passwords |
 | `[Auth] Failed sign-in` / `Failed admin sign-in` | A wrong password was entered; 10 from one address, or 30 overall, within 15 minutes trigger the rate limits |
 | `[Auth] Too many failed sign-ins overall` | 30 failures in 15 minutes, most likely someone guessing. New sign-ins are refused until the window passes; existing sessions keep working |
-| `[Share] Sign-in failed (<code>); pausing sign-in attempts for N minutes` | Dexcom Share rejected the sign-in or didn't answer. A rejection usually means `DEXCOM_SHARE_PASSWORD` is out of date (§11.1) |
+| `[Share] Sign-in failed (<code>); pausing sign-in attempts for N minutes` | Dexcom Share rejected the sign-in or didn't answer. A rejection usually means `DEXCOM_SHARE_PASSWORD` is out of date (§11.1). `HTTP 3xx` means it answered with a redirect, which the app refuses (§5) |
 | `[Share] Read failed:` | A Share read failed for another reason; the live card keeps showing the last good readings |
 
 ### 11.6 Cold Starts on Free Tier
@@ -522,7 +525,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 200 tests across seventeen files:
+There are 210 tests across 19 files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -532,6 +535,7 @@ There are 200 tests across seventeen files:
 | `server/dexcomShare.test.ts` | 25 | The Share sign-in sequence and its exact request bodies, session expiry, the sign-in back-off, caching and request coalescing, timestamp and trend parsing, and `dexcom.latest` |
 | `client/src/lib/mergeLiveReadings.test.ts` | 18 | Windowing, de-duplication at the seam, ordering, the consistency guard, open-ended windows, and Sandbox exclusion |
 | `server/dexcom.routers.test.ts` | 12 | Role checks on the `dexcom` procedures, their behaviour and date-range validation, and `auth.me` |
+| `server/redirects.test.ts` | 5 | No request to Dexcom or Share follows a redirect: the real axios runs between two servers on this machine, and the second must hear nothing |
 | `server/dexcom.test.ts` | 7 | Every Dexcom request has a timeout, and failed token requests are logged as one line without the client secret or tokens |
 | `client/src/lib/glucose.test.ts` | 6 | The colour bands (every low red) and `parseUtc` |
 | `client/src/lib/chartHeader.test.ts` | 7 | The PNG header's text, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset, and its layout: the same as ever on a wide chart, stacked on a phone, and nothing overlapping, cut off or missing at any width |
@@ -543,8 +547,9 @@ There are 200 tests across seventeen files:
 | `client/src/components/finishedChart.test.ts` | 4 | On the timeline and the average day: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
+| `server/docs.test.ts` | 5 | Every file named in this document, the README and `DEPLOY.md` exists, the README's project layout is complete, and this table has every test file and adds up |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **198 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **208 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 
