@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.17  
+**Version**: 2.18  
 **Last Updated**: December 25, 2026
 
 ---
@@ -226,7 +226,7 @@ The table below maps each significant file to its responsibility in the applicat
 | `client/src/components/LiveGlucoseCard.tsx` | Current-reading card above the tabs (§7.7) |
 | `client/src/components/GlucoseSummaryCard.tsx` | Summary of the fetched range — average, GMI, variability, sensor coverage and the time-in-range bar — and its own loading placeholder (§7.3) |
 | `client/src/components/EgvChart.tsx` | Recharts-based glucose timeline chart with target range highlighting, shaded highs and lows, and trend tooltips; live readings are a dashed second series; takes the vertical range as a prop (§7.3) |
-| `client/src/components/AverageDayChart.tsx` | Recharts-based average day: the median and two shaded bands over one 24-hour clock (§7.3) |
+| `client/src/components/AverageDayChart.tsx` | Recharts-based average day: the median and two shaded bands over one 24-hour clock, with a line at the current time (§7.3) |
 | `client/src/components/GlucoseStatsTable.tsx` | Time in range, average and spread for each hour of the day or each weekday (§7.3) |
 | `client/src/components/SegmentedControl.tsx` | A row of buttons with one chosen — the view switch, and the statistics' "By hour" / "By weekday" |
 | `client/src/lib/mergeLiveReadings.ts` | Splices live readings onto official EGV records, with the consistency guard (§7.7) |
@@ -240,6 +240,7 @@ The table below maps each significant file to its responsibility in the applicat
 | `client/src/lib/queryWindow.ts` | The query windows: the last 24 hours by default, the quick ranges (`RANGE_PRESETS`), and Dexcom's 30-day limit |
 | `client/src/lib/export.ts` | Export utilities — CSV (with a `source` column), JSON, and PNG (SVG-to-Canvas) export of the chart on screen, its text drawn by the canvas (§7.4). `chartHeaderText()` builds the PNG header's text, reading the query window as UTC, and `layOutChartHeader()` fits it to the chart's width |
 | `client/src/hooks/useFinishableChart.ts` | Has a chart finish drawing at once, for the PNG export; used by the timeline and the average day (§7.4) |
+| `client/src/hooks/useNow.ts` | The current time, refreshed on a timer, for the live card's "3 min ago" and the average day's "Now" line |
 | `render.yaml` | Render deployment configuration (Infrastructure as Code) |
 | `DEPLOY.md` | Step-by-step deployment guide for Render + TiDB Cloud |
 
@@ -311,6 +312,7 @@ The timeline's X-axis uses **smart axis labels** that adapt to the date range be
 | Stronger band | The middle half of the readings (25th to 75th percentile) |
 | Fainter band | 9 in 10 readings (5th to 95th percentile), so highs and lows that only happen on some days still show |
 | Band colours | Teal from 80 to 180 mg/dL, amber above and red below, changing exactly at the limits (`bandGradientOffset` in `client/src/lib/chartAxis.ts`) |
+| Dashed pale line, labelled "Now" | The current time of day on the clock being shown, to find what's usual around now. It moves by itself, checking the time every 30 seconds (`useNow` in `client/src/hooks/useNow.ts`) |
 | Hover tooltip | The median, both bands and the number of readings around that time |
 
 Times of day with no readings stay blank. When the range is under 14 days (`PROFILE_STEADY_DAYS`), a note says that a longer one gives a steadier picture; 14 days is what the clinical consensus asks for in this kind of report. Recharts 2 doesn't see chart parts inside a React fragment under React 19 and silently draws nothing, so each band and line has to sit directly inside the chart.
@@ -340,6 +342,8 @@ The PNG export includes a header above the chart containing: the chart's name ("
 **Chart text**: an SVG drawn through an `<img>` can't use the page's web fonts, so any text left in it would be saved in the browser's default serif. The export takes the text out of its copy of the chart and draws it on the canvas, which can use them, in the same place, size and colour as on the page (`takeText` in `client/src/lib/export.ts`).
 
 **Touch marks**: touching a chart, or pointing at it, marks the nearest reading with a vertical line and a dot. They go when the mouse leaves the chart, but a finger leaves them behind, even one that was only scrolling past. The box that explains them isn't part of the SVG, so in the image they'd look like part of the data. The export takes them out of its copy, and the page keeps them (`TOUCH_MARKS` in `client/src/lib/export.ts`). It finds them by Recharts' own class names, so `finishedChart.test.ts` checks that they still cover everything a touch adds.
+
+**"Now" line**: the average day's line at the current time is left out as well, since it only means something while the page is open. The export drops any part of a chart that has the `NOT_IN_PNG` class, before it takes the text, so the label goes with the line.
 
 ### 7.5 Apple Health Correlations (removed)
 
@@ -518,7 +522,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 199 tests across seventeen files:
+There are 200 tests across seventeen files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -532,15 +536,15 @@ There are 199 tests across seventeen files:
 | `client/src/lib/glucose.test.ts` | 6 | The colour bands (every low red) and `parseUtc` |
 | `client/src/lib/chartHeader.test.ts` | 7 | The PNG header's text, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset, and its layout: the same as ever on a wide chart, stacked on a phone, and nothing overlapping, cut off or missing at any width |
 | `client/src/lib/glucoseStats.test.ts` | 15 | The summary's numbers: bands, mean, SD, CV, the 14-day rule for GMI, sensor coverage and gaps, and their formatting |
-| `client/src/lib/dayProfile.test.ts` | 15 | Percentiles, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
+| `client/src/lib/dayProfile.test.ts` | 16 | Percentiles, the time of day on the clock being shown, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
 | `client/src/lib/chartAxis.test.ts` | 18 | Vertical range widening, tick steps, where the shading starts, where a band changes colour, and the draw timings that start the live tail where the official line ends and the shading after both |
 | `client/src/lib/queryWindow.test.ts` | 5 | The default 24-hour window and its rounding to the minute, the quick ranges staying within Dexcom's 30 days, and Sandbox windows ending at the newest reading |
-| `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, its touch marks being left out, and the image growing to fit its header |
+| `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, its touch marks and "Now" line being left out, and the image growing to fit its header |
 | `client/src/components/finishedChart.test.ts` | 4 | On the timeline and the average day: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **197 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **198 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, and the `dexcom.latest` tests blank the Share credentials, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 

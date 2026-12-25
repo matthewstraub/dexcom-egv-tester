@@ -12,8 +12,10 @@ import {
   YAxis,
 } from "recharts";
 import type { TimezoneMode } from "../../../shared/const";
+import { useNow } from "@/hooks/useNow";
 import { bandGradientOffset, yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
-import { averageDay, PROFILE_STEADY_DAYS, type DayPoint } from "@/lib/dayProfile";
+import { averageDay, PROFILE_STEADY_DAYS, wallClock, type DayPoint } from "@/lib/dayProfile";
+import { NOT_IN_PNG } from "@/lib/export";
 import { BAND_COLORS, GLUCOSE_LIMITS as L, getGlucoseColor } from "@/lib/glucose";
 import type { GlucoseRecord } from "@/lib/glucoseStats";
 import { formatHour, formatTimeOfDay } from "@/lib/timezone";
@@ -23,6 +25,7 @@ import { useFinishableChart, type ChartHandle } from "@/hooks/useFinishableChart
 const FILL = { high: BAND_COLORS.high, inRange: "oklch(0.72 0.15 180)", low: BAND_COLORS.low } as const;
 /** Near-white, so the median stands out from every shade it crosses. */
 const MEDIAN = "oklch(0.88 0.01 264)";
+const NOW = "oklch(0.75 0.02 264)";
 
 const EVERY_THREE_HOURS = Array.from({ length: 9 }, (_, i) => i * 180);
 
@@ -79,6 +82,8 @@ export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(fun
     const [lo, hi] = yAxisDomain(yRange, points.flatMap((p) => p.nineInTen ?? []));
     return { domain: [lo, hi] as [number, number], ticks: yAxisTicks(lo, hi) };
   }, [points, yRange.min, yRange.max]);
+  /** The current time of day, in minutes after midnight on the clock being shown. */
+  const now = wallClock(useNow(30_000), timezone).minute;
   // Plain characters only, so url(#id) also resolves in the exported PNG.
   const gradientId = "day" + useId().replace(/[^A-Za-z0-9_-]/g, "");
   const { box, animate } = useFinishableChart(ref, points);
@@ -95,13 +100,19 @@ export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(fun
     <div>
       <div className="w-full h-80" ref={box}>
         <ResponsiveContainer width="100%" height="100%">
-          {/* The right margin fits half of the closing "12 AM". Without it, Recharts drops most of the labels. */}
-          <ComposedChart data={points} margin={{ top: 10, right: 22, left: 0, bottom: 0 }}>
+          {/* The top margin holds the "Now" label. The right one fits half of the closing "12 AM"; without it, Recharts drops most of the labels. */}
+          <ComposedChart data={points} margin={{ top: 20, right: 22, left: 0, bottom: 0 }}>
             <defs>
               <LimitGradient id={`${gradientId}-outer`} ranges={points.map((p) => p.nineInTen)} opacity={0.2} />
               <LimitGradient id={`${gradientId}-inner`} ranges={points.map((p) => p.middleHalf)} opacity={0.45} />
             </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="oklch(0.25 0.02 264)" strokeOpacity={0.5} />
+            <CartesianGrid
+              strokeDasharray="3 3"
+              stroke="oklch(0.25 0.02 264)"
+              strokeOpacity={0.5}
+              // Left to itself, Recharts spaces these by the labels' width in another font, so they can miss the hours shown.
+              verticalCoordinatesGenerator={({ offset }) => EVERY_THREE_HOURS.map((minute) => offset.left! + (offset.width! * minute) / 1440)}
+            />
             <ReferenceArea y1={L.low} y2={L.high} fill={BAND_COLORS.inRange} fillOpacity={0.06} />
             <ReferenceLine y={L.low} stroke={BAND_COLORS.high} strokeDasharray="4 4" strokeOpacity={0.5} />
             <ReferenceLine y={L.high} stroke={BAND_COLORS.high} strokeDasharray="4 4" strokeOpacity={0.5} />
@@ -171,6 +182,25 @@ export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(fun
               activeDot={false}
               isAnimationActive={animate}
               animationDuration={700}
+            />
+            <ReferenceLine
+              x={now}
+              stroke={NOW}
+              strokeDasharray="4 4"
+              className={NOT_IN_PNG}
+              label={({ viewBox }) => (
+                // Centred over the line, except where a phone has no room for that beside the axis numbers or the right edge.
+                <text
+                  x={viewBox.x}
+                  y={viewBox.y - 6}
+                  textAnchor={now < 360 ? "start" : now > 1260 ? "end" : "middle"}
+                  fill={NOW}
+                  fontSize={11}
+                  fontFamily="Fira Code"
+                >
+                  Now {formatTimeOfDay(now, timezone)}
+                </text>
+              )}
             />
             <Line
               type="monotone"

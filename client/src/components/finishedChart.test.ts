@@ -6,6 +6,8 @@ import { TOUCH_MARKS } from "@/lib/export";
 // Recharts animates by default only where it finds a browser. With this it does
 // here too, so a series that ignores `animate` can't pass for a finished one.
 vi.stubGlobal("window", { document: { createElement: () => ({}) }, setTimeout });
+// The average day has a line at the current time, which mustn't move between two drawings.
+vi.setSystemTime(Date.UTC(2026, 9, 5, 15, 32));
 
 let animate: boolean;
 let touched = false;

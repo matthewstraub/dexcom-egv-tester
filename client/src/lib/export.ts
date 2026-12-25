@@ -122,6 +122,9 @@ export function exportJson(data: unknown, env: string) {
  */
 export const TOUCH_MARKS = ".recharts-tooltip-cursor, .recharts-active-dot";
 
+/** Class for parts of a chart that only mean something while it's on screen, like the current time. The PNG leaves them out too. */
+export const NOT_IN_PNG = "not-in-png";
+
 /** A piece of the chart's text: where the page put it, and how it looks. */
 interface ChartText {
   text: string;
@@ -295,6 +298,7 @@ export async function exportChartPng(
     clonedSvg.setAttribute("height", String(chartHeight));
 
     clonedSvg.querySelectorAll(TOUCH_MARKS).forEach((el) => el.remove());
+    clonedSvg.querySelectorAll(`.${NOT_IN_PNG}`).forEach((el) => el.remove());
 
     // Add a dark background to the SVG
     const bgRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
