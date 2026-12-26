@@ -796,7 +796,10 @@ export default function Home() {
                   </div>
                   {preset === null && <span className="text-[10px] font-mono text-muted-foreground">custom dates</span>}
                 </div>
-                <div className="flex flex-col sm:flex-row gap-3">
+                {/* One row from md, stacked below it, where two whole dates and the
+                    button don't fit. Sandbox's dates include seconds and don't fit
+                    until lg, so there the button wraps under them. */}
+                <div className="flex flex-col md:flex-row md:flex-wrap gap-3">
                   <div className="flex-1">
                     <label className="text-xs font-mono text-muted-foreground block mb-1.5">startDate ({tzLabel})</label>
                     <Input type="datetime-local" value={startDate} onChange={(e) => { setStartDate(e.target.value); setQueryEnabled(false); setPreset(null); }} className="font-mono text-xs bg-input border-border" />
@@ -806,7 +809,7 @@ export default function Home() {
                     <Input type="datetime-local" value={endDate} onChange={(e) => { setEndDate(e.target.value); setQueryEnabled(false); setPreset(null); }} className="font-mono text-xs bg-input border-border" />
                   </div>
                   <div className="flex items-end">
-                    <Button onClick={handleFetchEgvs} disabled={egvQuery.isFetching} className="w-full sm:w-auto">
+                    <Button onClick={handleFetchEgvs} disabled={egvQuery.isFetching} className="w-full md:w-auto">
                       {egvQuery.isFetching ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Activity className="h-4 w-4 mr-2" />}Fetch EGVs
                     </Button>
                   </div>
