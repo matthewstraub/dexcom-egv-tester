@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import axios from "axios";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { exchangeCodeForTokens, fetchDataRange, fetchEgvData, refreshAccessToken } from "./dexcom";
+import { exchangeCodeForTokens, fetchAlerts, fetchDataRange, fetchDevices, fetchEgvData, fetchEvents, refreshAccessToken } from "./dexcom";
 import { getLatestShareResult } from "./dexcomShare";
 
 // The real axios, between two servers on this machine. One stands in for Dexcom
@@ -41,6 +41,9 @@ describe("when Dexcom answers with a redirect", () => {
     ["refreshing a token", "/v3/oauth2/token", () => refreshAccessToken("refresh-PLACEHOLDER", "sandbox")],
     ["fetching readings", "/v3/users/self/egvs?startDate=a&endDate=b", () => fetchEgvData("access-PLACEHOLDER", "a", "b", "sandbox")],
     ["fetching the data range", "/v3/users/self/dataRange", () => fetchDataRange("access-PLACEHOLDER", "sandbox")],
+    ["fetching alerts", "/v3/users/self/alerts?startDate=a&endDate=b", () => fetchAlerts("access-PLACEHOLDER", "a", "b", "sandbox")],
+    ["fetching events", "/v3/users/self/events?startDate=a&endDate=b", () => fetchEvents("access-PLACEHOLDER", "a", "b", "sandbox")],
+    ["fetching devices", "/v3/users/self/devices", () => fetchDevices("access-PLACEHOLDER", "sandbox")],
   ])("%s fails, and nothing is sent on", async (_, url, request) => {
     await expect(request()).rejects.toMatchObject({ response: { status: 307 } });
     expect({ asked, leaked }).toEqual({ asked: [url], leaked: [] });

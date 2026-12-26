@@ -4,6 +4,7 @@ import { dexcomTokens } from "../drizzle/schema";
 import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { DEXCOM_BASE_URLS, type DexcomEnv } from "@shared/const";
+import type { AlertRecord, DeviceRecord, EventRecord, RecordList } from "@shared/dexcomActivity";
 
 /**
  * Every Dexcom request gives up after this long, so a Dexcom outage fails fast
@@ -155,10 +156,36 @@ export async function saveDexcomTokens(
   }
 }
 
+/** Token lookups under way, by user and environment. */
+const tokenLookups = new Map<string, Promise<string | null>>();
+/** Longer than a lookup should ever take. One that hangs, on a dead database connection say, is given up on. */
+const TOKEN_LOOKUP_MS = DEXCOM_TIMEOUT_MS + 10_000;
+
 /**
  * Get a valid access token for a user in a specific environment, refreshing if expired.
+ *
+ * Calls made at the same time share one lookup. The page makes several at once,
+ * and Dexcom accepts a refresh token only once: if each call refreshed an
+ * expired token for itself, one would work and the rest would be refused.
  */
-export async function getValidAccessToken(userId: number, env: DexcomEnv): Promise<string | null> {
+export function getValidAccessToken(userId: number, env: DexcomEnv): Promise<string | null> {
+  const key = `${userId}:${env}`;
+  const underWay = tokenLookups.get(key);
+  if (underWay) return underWay;
+
+  const forget = () => {
+    if (tokenLookups.get(key) === lookup) tokenLookups.delete(key);
+  };
+  const giveUp = setTimeout(forget, TOKEN_LOOKUP_MS);
+  const lookup = lookUpAccessToken(userId, env).finally(() => {
+    clearTimeout(giveUp);
+    forget();
+  });
+  tokenLookups.set(key, lookup);
+  return lookup;
+}
+
+async function lookUpAccessToken(userId: number, env: DexcomEnv): Promise<string | null> {
   const db = await getDb();
   if (!db) return null;
 
@@ -235,40 +262,38 @@ export async function disconnectDexcom(userId: number, env: DexcomEnv) {
   );
 }
 
-/**
- * Fetch EGV data from the Dexcom API.
- */
-export async function fetchEgvData(
-  accessToken: string,
-  startDate: string,
-  endDate: string,
-  env: DexcomEnv
-) {
-  const base = getDexcomBaseUrl(env);
-  const response = await axios.get(
-    `${base}/v3/users/self/egvs`,
-    {
-      params: { startDate, endDate },
-      headers: { Authorization: `Bearer ${accessToken}` },
-      timeout: DEXCOM_TIMEOUT_MS,
-      maxRedirects: DEXCOM_MAX_REDIRECTS,
-    }
-  );
+/** Read one of the connected user's records from the Dexcom API. */
+async function getRecords(path: string, accessToken: string, env: DexcomEnv, params?: { startDate: string; endDate: string }) {
+  const response = await axios.get(`${getDexcomBaseUrl(env)}/v3/users/self/${path}`, {
+    params,
+    headers: { Authorization: `Bearer ${accessToken}` },
+    timeout: DEXCOM_TIMEOUT_MS,
+    maxRedirects: DEXCOM_MAX_REDIRECTS,
+  });
   return response.data;
 }
 
-/**
- * Fetch data range from the Dexcom API.
- */
+/** Fetch EGV data from the Dexcom API. */
+export async function fetchEgvData(accessToken: string, startDate: string, endDate: string, env: DexcomEnv) {
+  return getRecords("egvs", accessToken, env, { startDate, endDate });
+}
+
+/** Fetch data range from the Dexcom API. */
 export async function fetchDataRange(accessToken: string, env: DexcomEnv) {
-  const base = getDexcomBaseUrl(env);
-  const response = await axios.get(
-    `${base}/v3/users/self/dataRange`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      timeout: DEXCOM_TIMEOUT_MS,
-      maxRedirects: DEXCOM_MAX_REDIRECTS,
-    }
-  );
-  return response.data;
+  return getRecords("dataRange", accessToken, env);
+}
+
+/** The alerts a phone or receiver raised in a window. */
+export async function fetchAlerts(accessToken: string, startDate: string, endDate: string, env: DexcomEnv): Promise<RecordList<AlertRecord>> {
+  return getRecords("alerts", accessToken, env, { startDate, endDate });
+}
+
+/** What was logged in the Dexcom app in a window: insulin, carbs, exercise and so on. Which kinds depends on the app. */
+export async function fetchEvents(accessToken: string, startDate: string, endDate: string, env: DexcomEnv): Promise<RecordList<EventRecord>> {
+  return getRecords("events", accessToken, env, { startDate, endDate });
+}
+
+/** The user's devices, each with its alert settings. */
+export async function fetchDevices(accessToken: string, env: DexcomEnv): Promise<RecordList<DeviceRecord>> {
+  return getRecords("devices", accessToken, env);
 }

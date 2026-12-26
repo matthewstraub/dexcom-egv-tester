@@ -7,6 +7,8 @@ interface JsonViewerProps {
   data: unknown;
   title?: string;
   maxHeight?: string;
+  /** Show only the title until it's clicked. */
+  startCollapsed?: boolean;
 }
 
 /**
@@ -56,9 +58,9 @@ function highlightJson(json: string): string {
     );
 }
 
-export function JsonViewer({ data, title, maxHeight = "400px" }: JsonViewerProps) {
+export function JsonViewer({ data, title, maxHeight = "400px", startCollapsed = false }: JsonViewerProps) {
   const [copied, setCopied] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(startCollapsed);
   const [showFull, setShowFull] = useState(false);
 
   const jsonString = useMemo(() => JSON.stringify(data, null, 2), [data]);
@@ -95,14 +97,14 @@ export function JsonViewer({ data, title, maxHeight = "400px" }: JsonViewerProps
         <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-border bg-[oklch(0.17_0.015_264)]">
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="flex min-w-0 items-center gap-2 text-sm font-mono text-muted-foreground hover:text-foreground transition-colors"
+            className="flex min-w-0 items-center gap-2 text-left text-sm font-mono text-muted-foreground hover:text-foreground transition-colors"
           >
             {collapsed ? (
               <ChevronRight className="h-3.5 w-3.5 shrink-0" />
             ) : (
               <ChevronDown className="h-3.5 w-3.5 shrink-0" />
             )}
-            <span className="truncate">{title}</span>
+            <span className="min-w-0 break-words">{title}</span>
           </button>
           <Button
             variant="ghost"

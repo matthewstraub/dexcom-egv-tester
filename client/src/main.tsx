@@ -40,13 +40,17 @@ const linkOptions = {
   },
 };
 
+/**
+ * Calls the page works without. A batch is answered only when every call in it
+ * is done, so these travel alone and never hold up the readings: `latest` can
+ * wait on a Dexcom Share sign-in, and the rest on Dexcom's other endpoints.
+ */
+const EXTRAS = ["dexcom.latest", "dexcom.alerts", "dexcom.events", "dexcom.devices"];
+
 const trpcClient = trpc.createClient({
   links: [
-    // A batch is answered only when every call in it is done. Live readings can
-    // wait on a Dexcom Share sign-in, so they travel alone and never hold up
-    // the rest of the page.
     splitLink({
-      condition: (op) => op.path === "dexcom.latest",
+      condition: (op) => EXTRAS.includes(op.path),
       true: httpLink(linkOptions),
       false: httpBatchLink(linkOptions),
     }),

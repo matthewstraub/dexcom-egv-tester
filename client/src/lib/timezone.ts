@@ -85,6 +85,13 @@ export function formatWeekday(day: number, width: "long" | "short" = "long"): st
 }
 
 /**
+ * A day with its weekday: "Thu, Dec 24".
+ */
+export function formatDayLabel(time: number, mode: TimezoneMode): string {
+  return new Date(time).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", ...(mode === "utc" && { timeZone: "UTC" }) });
+}
+
+/**
  * Format a Date or ISO string as a short date+time for chart axes (multi-day view).
  * Returns "MM/DD HH:MM" format.
  */

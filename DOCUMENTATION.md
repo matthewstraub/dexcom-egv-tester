@@ -1,13 +1,13 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.19  
-**Last Updated**: December 25, 2026
+**Version**: 2.20  
+**Last Updated**: December 26, 2026
 
 ---
 
 ## 1. Overview
 
-The Dexcom EGV Tester is a full-stack web application designed to authenticate with the Dexcom CGM (Continuous Glucose Monitor) API via OAuth2 and retrieve Estimated Glucose Values (EGVs). It provides a developer-focused interface for testing both the Dexcom Sandbox and Production API environments, visualizing glucose data as a timeline, an average day and statistics by hour or weekday, and exporting results in multiple formats.
+The Dexcom EGV Tester is a full-stack web application designed to authenticate with the Dexcom CGM (Continuous Glucose Monitor) API via OAuth2 and retrieve Estimated Glucose Values (EGVs). It provides a developer-focused interface for testing both the Dexcom Sandbox and Production API environments, visualizing glucose data as a timeline, an average day and statistics by hour or weekday, showing the alerts and logged events that go with it, and exporting results in multiple formats.
 
 The whole application sits behind a sign-in with two roles (§7.8): a **viewer** password opens the EGV Data tab and the live reading, and an **admin** password also opens Connect and API Info. It remains single-tenant: one set of OAuth tokens is stored per environment (Sandbox and Production), so the last admin to authenticate "owns" the active connection.
 
@@ -89,8 +89,20 @@ The following Dexcom API endpoints are used:
 | `/v3/oauth2/token` | POST | Exchanges authorization codes for tokens, and refreshes expired tokens |
 | `/v3/users/self/egvs` | GET | Retrieves Estimated Glucose Values for a date range (max 30 days) |
 | `/v3/users/self/dataRange` | GET | Returns the available date range for the connected user's data |
+| `/v3/users/self/alerts` | GET | Retrieves the alerts a phone or receiver raised in a date range (max 30 days) |
+| `/v3/users/self/events` | GET | Retrieves what was logged in the Dexcom app in a date range (max 30 days) |
+| `/v3/users/self/devices` | GET | Lists every device the account has had, each with its alert settings |
 
 The Dexcom API enforces a **maximum 30-day query window** per request. Dates must be in ISO 8601 format. The application validates this constraint on both the frontend and backend before making API calls.
+
+Alerts and events run an hour behind, like the readings, and none of the endpoints needs more permission than the readings do. Dexcom doesn't pass on everything that can be logged. It depends on where it was logged:
+
+| Logged in | Dexcom passes on |
+|-----------|------------------|
+| G7 phone app | Insulin and fingersticks |
+| G7 receiver | Insulin, fingersticks and carbs, after its next upload to Clarity |
+| G6 phone app or receiver | Insulin, carbs, exercise and health, a receiver's after its next upload |
+| Dexcom ONE | Nothing |
 
 ### 3.2 TiDB Cloud
 
@@ -195,7 +207,7 @@ The Dexcom OAuth2 flow follows the standard Authorization Code Grant pattern. Th
 
 **Step 5 — Redirect**: The user is redirected back to the app with `?dexcom_connected=true&env=<env>` in the URL. Every redirect from the callback is relative, so nothing in the echoed `state` can send the browser to another site. The frontend detects this, shows a success toast, and switches to the correct environment tab.
 
-**Token Refresh**: When a tRPC procedure needs an access token, it calls `getValidAccessToken()`. If the stored token expires within 60 seconds, the function automatically refreshes it using the refresh token and updates the database. This is transparent to the user.
+**Token Refresh**: When a tRPC procedure needs an access token, it calls `getValidAccessToken()`. If the stored token expires within 60 seconds, the function automatically refreshes it using the refresh token and updates the database. This is transparent to the user. Dexcom accepts each refresh token only once, and the page makes several calls at the same time, so calls that overlap share one lookup and with it one refresh. If each refreshed for itself, one would succeed and the others would fail with "Not connected to Dexcom".
 
 **Timeouts**: every request to Dexcom gives up after 20 seconds (`DEXCOM_TIMEOUT_MS` in `server/dexcom.ts`), so an outage fails fast instead of holding requests and their memory open.
 
@@ -211,9 +223,9 @@ The table below maps each significant file to its responsibility in the applicat
 
 | File Path | Responsibility |
 |-----------|---------------|
-| `server/dexcom.ts` | Core Dexcom service layer — OAuth URL generation, token exchange, token refresh, token storage/retrieval, EGV and data range API calls. Every request has a 20-second timeout and refuses redirects (§5), and `describeDexcomError()` turns failures into secret-free log lines |
+| `server/dexcom.ts` | Core Dexcom service layer — OAuth URL generation, token exchange, token refresh, token storage/retrieval, and the API calls for readings, data range, alerts, events and devices. Every request has a 20-second timeout and refuses redirects (§5), and `describeDexcomError()` turns failures into secret-free log lines |
 | `server/dexcomRoutes.ts` | Express routes for the OAuth flow (`/api/dexcom/authorize`, `/api/dexcom/callback`) — admin only, with the `state` nonce check (§5) |
-| `server/routers.ts` | tRPC router definitions — `auth.me` / `auth.logout`, and the `dexcom.*` procedures (`status`, `disconnect`, `dataRange`, `egvs`, `latest`), each declared as viewer or admin; plus `settings.get` (viewer) and `settings.setChartRange` (admin) |
+| `server/routers.ts` | tRPC router definitions — `auth.me` / `auth.logout`, and the `dexcom.*` procedures (`status`, `disconnect`, `dataRange`, `egvs`, `alerts`, `events`, `devices`, `latest`), each declared as viewer or admin; plus `settings.get` (viewer) and `settings.setChartRange` (admin) |
 | `server/settings.ts` | Site-wide settings in `app_settings` (§4.4): `getChartRange()` / `saveChartRange()` and the `chartRangeSchema` validation |
 | `server/dexcomShare.ts` | Dexcom Share client (§3.4) — sign-in sequence, 60-second cache, sign-in back-off, and the reading parser. `getLatestShareResult()` backs `dexcom.latest` |
 | `server/db.ts` | Lazy Drizzle connection helper (`getDb()`). Returns `null` when `DATABASE_URL` is unset, so local tooling runs without a database |
@@ -224,20 +236,26 @@ The table below maps each significant file to its responsibility in the applicat
 | `server/_core/env.ts` | Reads `DEXCOM_CLIENT_ID`, `DEXCOM_CLIENT_SECRET` and the Dexcom Share credentials from the environment (the sign-in variables are read in `session.ts`) |
 | `drizzle/schema.ts` | Database table definitions (`users`, `dexcom_tokens`, `app_settings`) using Drizzle ORM |
 | `shared/const.ts` | Shared constants — Dexcom base URLs, environment types, timezone mode type, and the default chart range and its limits |
-| `client/src/main.tsx` | tRPC client — sends `dexcom.latest` outside the request batch (§7.7), and sends the browser to sign-in on a `401` |
-| `client/src/pages/Home.tsx` | Main UI — live card, tabbed interface (Connect, EGV Data, API Info) with the admin-only tabs locked for viewers, environment and timezone toggles, quick ranges and date inputs, the card that switches between the timeline, average day and statistics, with its loading placeholder (§7.3), export buttons, sign-out |
+| `shared/dexcomActivity.ts` | The shape of Dexcom's alert, event and device records, as its documentation describes them |
+| `client/src/main.tsx` | tRPC client — sends the calls the page works without outside the request batch (§7.7), and sends the browser to sign-in on a `401` |
+| `client/src/pages/Home.tsx` | Main UI — live card, tabbed interface (Connect, EGV Data, API Info) with the admin-only tabs locked for viewers, environment and timezone toggles, quick ranges and date inputs, the card that switches between the timeline, average day, statistics and alerts, with its loading placeholder (§7.3), export buttons, sign-out |
 | `client/src/components/LiveGlucoseCard.tsx` | Current-reading card above the tabs (§7.7) |
 | `client/src/components/GlucoseSummaryCard.tsx` | Summary of the fetched range — average, GMI, variability, sensor coverage and the time-in-range bar — and its own loading placeholder (§7.3) |
-| `client/src/components/EgvChart.tsx` | Recharts-based glucose timeline chart with target range highlighting, shaded highs and lows, and trend tooltips; live readings are a dashed second series; takes the vertical range as a prop (§7.3) |
+| `client/src/components/EgvChart.tsx` | Recharts-based glucose timeline chart with target range highlighting, shaded highs and lows, and trend tooltips; live readings are a dashed second series; takes the vertical range as a prop, and the alerts and logged events for the lane under it (§7.3) |
+| `client/src/components/ActivityLane.tsx` | The lane of alerts and logged events under the timeline, drawn inside the chart, and the details shown for the mark pointed at (§7.3) |
 | `client/src/components/AverageDayChart.tsx` | Recharts-based average day: the median and two shaded bands over one 24-hour clock, with a line at the current time (§7.3) |
 | `client/src/components/GlucoseStatsTable.tsx` | Time in range, average and spread for each hour of the day or each weekday (§7.3) |
-| `client/src/components/SegmentedControl.tsx` | A row of buttons with one chosen — the view switch, and the statistics' "By hour" / "By weekday" |
+| `client/src/components/ActivityView.tsx` | The Alerts view: how often each alert and logged event comes and when in the day, or a list of them all (§7.3) |
+| `client/src/components/AlertSettingsCard.tsx` | The alert limits set in the Dexcom app, opening to every setting (§7.3) |
+| `client/src/components/SegmentedControl.tsx` | A row of buttons with one chosen — the view switch, the statistics' "By hour" / "By weekday", and the alerts' "Counts" / "List" |
 | `client/src/lib/mergeLiveReadings.ts` | Splices live readings onto official EGV records, with the consistency guard (§7.7) |
 | `client/src/lib/glucose.ts` | The glucose limits (`GLUCOSE_LIMITS`), the bands with their names and colours, trend arrows and `parseUtc()`, shared by the charts, the summary, the statistics and the live card |
 | `client/src/lib/glucoseStats.ts` | The summary's numbers: `summarizeGlucose()`, the goals shown beside them, and how they're formatted; `valueStats()` works out any group of readings, for the summary and the statistics alike (§7.3) |
 | `client/src/lib/dayProfile.ts` | Readings grouped by time of day or weekday: `averageDay()` for the chart, `statsByHour()` and `statsByWeekday()` for the table, and the number of days they need (§7.3) |
+| `client/src/lib/activity.ts` | Turns Dexcom's alert and event records into what's shown: `alertMarks()` and `eventMarks()`, the counts, and which marks a pointer is on (§7.3) |
+| `client/src/lib/alertSettings.ts` | `deviceSettings()`: which devices are in use, and their alert settings in words (§7.3) |
 | `client/src/components/JsonViewer.tsx` | Syntax-highlighted JSON viewer for raw API responses, with a size cap (§7.6) |
-| `client/src/lib/timezone.ts` | Timezone conversion utilities — UTC/local formatting, including times of day and weekday names, and input-to-API date conversion |
+| `client/src/lib/timezone.ts` | Timezone conversion utilities — UTC/local formatting, including times of day, days and weekday names, and input-to-API date conversion |
 | `client/src/components/ChartRangeControl.tsx` | Admin-only popover for setting the charts' vertical range (§7.3) |
 | `client/src/lib/chartAxis.ts` | The charts' vertical range and ticks, where their shading starts and changes colour, and the timings that draw the timeline's official and live series as one stroke, then the shading |
 | `client/src/lib/queryWindow.ts` | The query windows: the last 24 hours by default, the quick ranges (`RANGE_PRESETS`), and Dexcom's 30-day limit |
@@ -267,7 +285,7 @@ A UTC/Local toggle in the header controls how all dates and times are displayed 
 
 **Date boxes**: iPhone and iPad Safari add a date box's padding and border on top of its full width. Left alone, `startDate` and `endDate` reach the edge of their card on a phone, and overlap each other and the Fetch button on wider screens, where they sit side by side. A rule in `client/src/index.css` gives them the size they have in other browsers, which skip it. The tests run without a browser and can't cover this, so after changing these inputs, look at them in Safari on an iPhone, or in the iOS Simulator.
 
-**Fetching again**: Fetch and the quick ranges always send a request, even for the window already on the page, so pressing one again retries after an error or picks up readings that have synced since. React Query fetches by itself only when the window changes or the query is switched on, so for an unchanged window `runQuery` (in `client/src/pages/Home.tsx`) calls `refetch()`. It must not do that when the dates are changing: until the next render the query still holds the old window, and would fetch that one. The last error is hidden while a new attempt runs. If the attempt fails, any readings already loaded for that window stay on the page, below the error.
+**Fetching again**: Fetch and the quick ranges always send a request, even for the window already on the page, so pressing one again retries after an error or picks up readings that have synced since. React Query fetches by itself only when the window changes or the query is switched on, so for an unchanged window `runQuery` (in `client/src/pages/Home.tsx`) calls `refetch()`, for the readings, alerts and events alike. It must not do that when the dates are changing: until the next render the query still holds the old window, and would fetch that one. The last error is hidden while a new attempt runs. If the attempt fails, any readings already loaded for that window stay on the page, below the error.
 
 **Summary**: a card describing the fetched range. It is computed in the browser from the records already on the page, live readings included (`summarizeGlucose` in `client/src/lib/glucoseStats.ts`), so it makes no extra requests.
 
@@ -284,7 +302,7 @@ The goals are those of the standard AGP report. Time in range is **not** directl
 
 The summary sits above the chart, except on a phone (under 640px), where it would push the chart a full screen further down, so there the chart comes first.
 
-**Views**: one card shows the fetched readings as a **Timeline**, an **Average day** or **Statistics**, and always opens on the timeline. Switching makes no request: all three come from the records already on the page, live readings included. The average day and the statistics compare days with each other, so a range under 3 days (`PROFILE_MIN_DAYS` in `client/src/lib/dayProfile.ts`) shows a message and a "Load 14 days" button in their place.
+**Views**: one card shows the fetched range as a **Timeline**, an **Average day**, **Statistics** or **Alerts**, and always opens on the timeline. Switching makes no request: they all come from the records already on the page, live readings included. The average day and the statistics compare days with each other, so a range under 3 days (`PROFILE_MIN_DAYS` in `client/src/lib/dayProfile.ts`) shows a message and a "Load 14 days" button in their place.
 
 **Timeline**: every reading in order, drawn with Recharts, with the following visual elements:
 
@@ -297,7 +315,27 @@ The summary sits above the chart, except on a phone (under 640px), where it woul
 | Teal line | Glucose readings over time |
 | Dashed teal line | Live readings from Dexcom Share, continuing from the last official reading (§7.7) |
 | Reading colours | Tooltip values, the live card and the summary's average share one set of bands (`getGlucoseColor` in `client/src/lib/glucose.ts`): red below 80 mg/dL, low and urgent low alike; green 80–180; amber 181–250; red above 250 |
-| Hover tooltip | Shows exact value, time, trend arrow, and rate of change. Live readings are labelled "Live · Dexcom Share" and have no rate of change |
+| Hover tooltip | Shows exact value, time, trend arrow, and rate of change, with any alert or logged event around that time. Live readings are labelled "Live · Dexcom Share" and have no rate of change |
+| Lane under the plot | Alerts and logged events, on the same time axis (below) |
+
+**Alerts and logged events**: what the Dexcom app raised, and what was logged in it (§3.1). On the timeline they fill a lane of four rows between the plot and its time labels (`client/src/components/ActivityLane.tsx`):
+
+| Row | What's in it |
+|-----|--------------|
+| Low | Urgent low, urgent low soon and low alerts. A bar marks when one sounded, darker and taller for an urgent low, and a fainter bar shows how long it lasted |
+| High | High alerts, drawn the same way |
+| Other | Rising fast, falling fast and signal loss, each with its icon, and any alert Dexcom adds later |
+| Logged | Insulin, carbs, exercise, fingersticks, health and notes, each with its icon |
+
+Pointing at a mark, or touching it, shows what it was, the reading at the time, how long it lasted, how soon it was acknowledged, and what else happened within half an hour. The lane stops at the last official reading, since alerts are an hour behind too. Where a row has too many icons to keep each near its time, they become plain ticks. The lane is drawn inside the chart's SVG, so it lines up at any width and is in the PNG (§7.4).
+
+One alert comes from Dexcom as several records: when it sounds, when it's acknowledged or repeats, and when it clears. `alertMarks` in `client/src/lib/activity.ts` puts them back together, taking more than 5 hours without a report as the start of a new alert (one can be set to wait 4 before it repeats). The documentation doesn't promise that every clearing is reported, so an alert without one is shown with no end or length. In the logged events, an edited entry counts once and a deleted one not at all (`eventMarks`).
+
+These are extras, and the page never depends on them. They are fetched outside the readings' batch (§7.7), so a slow one doesn't hold up the chart. If one fails, or comes back in a shape the page can't read (`readRecords`), the lane and the Alerts view say it couldn't be loaded and everything else carries on. If fetching the same dates again fails, what was loaded before stays, with a warning that the newest may be missing.
+
+**Alerts view**: the same alerts and logged events, two ways (`client/src/components/ActivityView.tsx`). **Counts** has a row for each kind: how many times, how many a day, where in the day they fall, and the median length or amount. **List** has every one, latest day first. For the G7 phone app, a note says that it shares insulin and fingersticks but not meals or exercise, so that those aren't taken for missing.
+
+**Alert settings**: a card below the views with the limits set in the Dexcom app, which opens to every setting in the everyday schedule and in any timed one that's switched on (`client/src/lib/alertSettings.ts`). Dexcom lists every device the account has had, so the card leaves out any that stopped sending more than 30 days before the latest one did. It shows what the device last sent, and can't change it.
 
 **Vertical range**: 40–350 mg/dL unless an admin has set another, using the range button (with a sliders icon) in the corner of the chart's card. It applies to the timeline and the average day. The setting is stored on the server (§4.4), so it applies to everyone, and is limited to 0–500 mg/dL with at least 50 between the ends. The axis still widens to fit any reading or band outside the range, so nothing is ever clipped. Ticks fall on round numbers: every 25, 50 or 100 mg/dL, depending on the span.
 
@@ -322,7 +360,7 @@ Times of day with no readings stay blank. When the range is under 14 days (`PROF
 
 **Statistics**: a row for each hour of the day, or each weekday from Sunday, with a time-in-range bar, the share of readings in range, low and high, the average, standard deviation, lowest and highest reading, and the number of readings (`statsByHour` and `statsByWeekday`). The last row covers the whole range and matches the summary, since both use `valueStats` in `client/src/lib/glucoseStats.ts`. Low and high appear from 640px and the last four columns from 768px, so the table fits a phone without scrolling sideways. In range is 80–180 mg/dL here too, so the percentages aren't comparable with Clarity's.
 
-**Loading state**: while a query is in flight, the summary and the selected view are each replaced by a placeholder of the same height, in the same order. The summary's keeps its tiles, bar and legend. The view's card keeps its header, so the view can be changed during the wait, above a block the size of the chart (`h-80`) or table (`STATS_TABLE_HEIGHT`) and a status line naming the range being fetched ("Fetching 28 days of EGV data..."). It also reserves the lines below each view (`BELOW_VIEW` in `client/src/pages/Home.tsx`), whose legends wrap to more rows on smaller screens. Reserving the space keeps the page from jumping when the real content arrives; change a legend, and check those heights still match.
+**Loading state**: while a query is in flight, the summary and the selected view are each replaced by a placeholder of the same height, in the same order. The summary's keeps its tiles, bar and legend. The view's card keeps its header, so the view can be changed during the wait, above a block the size of the chart, its lane included, or of the table or list (`STATS_TABLE_HEIGHT`, `ACTIVITY_VIEW_HEIGHT`), and a status line naming the range being fetched ("Fetching 28 days of EGV data..."). It also reserves the lines below each view (`BELOW_VIEW` in `client/src/pages/Home.tsx`), whose legends and notes wrap to more rows on smaller screens. Reserving the space keeps the page from jumping when the real content arrives; change a legend, and check those heights still match.
 
 The placeholders' animations are deliberately restricted to `opacity` and `transform` — `animate-pulse` on the placeholders, `animate-spin` on the status icon. This is a constraint, not a style choice. A wide query spends a substantial part of its wait with the main thread blocked (on a 28-day fetch, around 8,000 records, the longest single block measured was ~1.8s), and only compositor-driven properties keep animating through that. An indicator driven by JavaScript, or one animating a property that triggers layout or paint, would freeze during precisely the stretch where feedback matters most. Anything replacing these placeholders should preserve that restriction.
 
@@ -334,9 +372,11 @@ Three export formats are available once EGV data is loaded:
 |--------|----------|-----------------|
 | **CSV** | All EGV record fields plus a formatted display time column, and a final `source` column (`official` or `share`) | `dexcom-egvs_<env>_<timestamp>.csv` |
 | **JSON** | Raw Dexcom API response with pretty-print indentation — official data only, without live readings | `dexcom-egvs_<env>_<timestamp>.json` |
-| **PNG** | The chart on screen, timeline or average day, with a metadata header (date range, average glucose, record count) rendered at 2x resolution via SVG-to-Canvas. The statistics have no chart to export | `dexcom-chart_<env>_<timestamp>.png` |
+| **PNG** | The chart on screen, timeline or average day, with a metadata header (date range, average glucose, record count) rendered at 2x resolution via SVG-to-Canvas. The statistics and alerts have no chart to export | `dexcom-chart_<env>_<timestamp>.png` |
 
 The PNG export includes a header above the chart containing: the chart's name ("Glucose Timeline" or "Average Day") with the timezone label, the average glucose value (color-coded by range), formatted start and end dates, the date range duration (hours or days), the total record count (and how many are live), and the environment label (Production or Sandbox).
+
+Alerts and logged events are in the timeline's PNG, as its lane. The CSV and JSON have the readings only.
 
 **Header layout**: the image is as wide as the chart, so the header is fitted to that width (`layOutChartHeader` in `client/src/lib/export.ts`). On a chart about 475px or wider, which means a screen of about 565px, it takes three lines: the title with the average at the far right, the dates, and everything else. On a phone the average goes under the title, the other two lines break between facts, and the image gets taller to make room. A date is never split: where one is wider than the chart, as UTC dates are on a 320px screen, the whole header is drawn slightly smaller instead. The text is measured at the moment it's drawn, so the widths are always those of the font in use, even if a web font has only just loaded or hasn't loaded at all.
 
@@ -356,7 +396,7 @@ The code is in git history, last present at commit `7fd94e1` (the page, chart, W
 
 ### 7.6 Raw Response Viewer
 
-Every API response is shown in a collapsible, syntax-highlighted viewer (`client/src/components/JsonViewer.tsx`).
+Every API response is shown in a collapsible, syntax-highlighted viewer (`client/src/components/JsonViewer.tsx`). Those for alerts, events and devices start closed.
 
 Highlighting injects roughly one `<span>` per token, so its cost scales with the size of the payload rather than with how much of it is on screen. A 28-day EGV response is around 8,000 records — about 4 MB of pretty-printed JSON, which previously became ~261,000 DOM nodes and blocked the main thread for roughly nine seconds, long enough that the chart below it never got a chance to paint.
 
@@ -371,7 +411,7 @@ Responses under the cap are unaffected — they render fully highlighted with no
 
 In Production, with the Share variables set (§3.4), two things change.
 
-**Current-glucose card.** `LiveGlucoseCard` sits above the tabs, so it stays visible even if the OAuth connection lapses. It shows the newest reading, colour-coded with the chart's bands, with its trend arrow and age ("3 min ago"), and always carries the line "For reference only — not for treatment decisions." A reading more than 15 minutes old is dimmed, with a "check the phone and sensor" notice; a paused or failed Share sign-in shows the reason and when it will try again. The card polls `dexcom.latest` every 60 seconds, **only while the tab is visible**, so a background tab neither spends Share reads nor keeps Render's free instance awake. `dexcom.latest` is sent outside the tRPC batch (`splitLink` in `client/src/main.tsx`): a batch is answered only when every call in it finishes, and a Share sign-in on a cold start must not hold up the rest of the page.
+**Current-glucose card.** `LiveGlucoseCard` sits above the tabs, so it stays visible even if the OAuth connection lapses. It shows the newest reading, colour-coded with the chart's bands, with its trend arrow and age ("3 min ago"), and always carries the line "For reference only — not for treatment decisions." A reading more than 15 minutes old is dimmed, with a "check the phone and sensor" notice; a paused or failed Share sign-in shows the reason and when it will try again. The card polls `dexcom.latest` every 60 seconds, **only while the tab is visible**, so a background tab neither spends Share reads nor keeps Render's free instance awake. `dexcom.latest` is sent outside the tRPC batch (`splitLink` in `client/src/main.tsx`): a batch is answered only when every call in it finishes, and a Share sign-in on a cold start must not hold up the rest of the page. The calls for alerts, events and devices are sent the same way (`EXTRAS`), so a slow one never delays the readings.
 
 **Chart gap-fill.** `mergeLiveReadings()` appends Share readings to the official records, which end about an hour ago:
 
@@ -476,12 +516,12 @@ If you rotate the TiDB Cloud password, update the `DATABASE_URL` environment var
 
 ### 11.3 Adding New Dexcom API Endpoints
 
-To add support for additional Dexcom endpoints (e.g., Calibrations, Devices, Events, Alerts):
+To add support for additional Dexcom endpoints (e.g., Calibrations):
 
-1. Add a new fetch function in `server/dexcom.ts` following the pattern of `fetchEgvData()`.
-2. Add a new tRPC procedure in `server/routers.ts` under the `dexcom` router.
-3. Add a new UI tab or section in `client/src/pages/Home.tsx` that calls the new procedure.
-4. Write a vitest test in `server/dexcom.routers.test.ts` for the new procedure.
+1. Add a new fetch function in `server/dexcom.ts` that calls `getRecords()`, as `fetchEgvData()` does. It brings the timeout and the refusal of redirects (§5).
+2. Add a new tRPC procedure in `server/routers.ts` under the `dexcom` router. `fromDexcom()` gets the token and words the errors.
+3. Add a new UI tab or section in `client/src/pages/Home.tsx` that calls the new procedure. If the page works without it, add the procedure to `EXTRAS` in `client/src/main.tsx`, so it never delays the readings.
+4. Write vitest tests in `server/dexcom.routers.test.ts` for the new procedure, and add the request to the timeout test in `server/dexcom.test.ts` and the redirect test in `server/redirects.test.ts`.
 
 ### 11.4 Switching to Multi-User Mode
 
@@ -525,7 +565,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 210 tests across 19 files:
+There are 249 tests across 21 files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -534,22 +574,24 @@ There are 210 tests across 19 files:
 | `server/session.test.ts` | 31 | Auth-state resolution (fail-closed in production, open in development), passwords to roles, session tokens (signing, tampering, expiry), `next` validation, the per-address and overall sign-in limits, and the gate and sign-in handlers |
 | `server/dexcomShare.test.ts` | 25 | The Share sign-in sequence and its exact request bodies, session expiry, the sign-in back-off, caching and request coalescing, timestamp and trend parsing, and `dexcom.latest` |
 | `client/src/lib/mergeLiveReadings.test.ts` | 18 | Windowing, de-duplication at the seam, ordering, the consistency guard, open-ended windows, and Sandbox exclusion |
-| `server/dexcom.routers.test.ts` | 12 | Role checks on the `dexcom` procedures, their behaviour and date-range validation, and `auth.me` |
-| `server/redirects.test.ts` | 5 | No request to Dexcom or Share follows a redirect: the real axios runs between two servers on this machine, and the second must hear nothing |
-| `server/dexcom.test.ts` | 7 | Every Dexcom request has a timeout, and failed token requests are logged as one line without the client secret or tokens |
+| `server/dexcom.routers.test.ts` | 15 | Role checks on the `dexcom` procedures, their behaviour and date-range validation, and `auth.me` |
+| `server/redirects.test.ts` | 8 | No request to Dexcom or Share follows a redirect: the real axios runs between two servers on this machine, and the second must hear nothing |
+| `server/dexcom.test.ts` | 16 | Every Dexcom request has a timeout, failed token requests are logged as one line without the client secret or tokens, calls made together share one token refresh, and alerts, events and devices are handed on as they came |
 | `client/src/lib/glucose.test.ts` | 6 | The colour bands (every low red) and `parseUtc` |
 | `client/src/lib/chartHeader.test.ts` | 7 | The PNG header's text, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset, and its layout: the same as ever on a wide chart, stacked on a phone, and nothing overlapping, cut off or missing at any width |
 | `client/src/lib/glucoseStats.test.ts` | 15 | The summary's numbers: bands, mean, SD, CV, the 14-day rule for GMI, sensor coverage and gaps, and their formatting |
 | `client/src/lib/dayProfile.test.ts` | 16 | Percentiles, the time of day on the clock being shown, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
+| `client/src/lib/activity.test.ts` | 18 | Alerts pieced together from Dexcom's records, logged events with their edited and deleted versions, answers that can't be read, the counts, which mark a pointer is on, and keeping icons apart |
+| `client/src/lib/alertSettings.test.ts` | 4 | The alert settings in words, the schedules in force, and which devices count as in use |
 | `client/src/lib/chartAxis.test.ts` | 18 | Vertical range widening, tick steps, where the shading starts, where a band changes colour, and the draw timings that start the live tail where the official line ends and the shading after both |
 | `client/src/lib/queryWindow.test.ts` | 5 | The default 24-hour window and its rounding to the minute, the quick ranges staying within Dexcom's 30 days, and Sandbox windows ending at the newest reading |
 | `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, its touch marks and "Now" line being left out, and the image growing to fit its header |
-| `client/src/components/finishedChart.test.ts` | 4 | On the timeline and the average day: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out |
+| `client/src/components/finishedChart.test.ts` | 6 | On the timeline and the average day: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out. The timeline's lane keeps to the chart's own time axis |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 | `server/docs.test.ts` | 5 | Every file named in this document, the README and `DEPLOY.md` exists, the README's project layout is complete, and this table has every test file and adds up |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **208 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **247 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 

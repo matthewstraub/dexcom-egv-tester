@@ -90,6 +90,29 @@ describe("dexcom routers — status and egvs", () => {
   });
 });
 
+describe("dexcom routers — alerts, events and devices", () => {
+  const day = { startDate: "2024-01-01T00:00:00", endDate: "2024-01-02T00:00:00", env: "sandbox" as const };
+
+  it("are refused to a signed-out caller", async () => {
+    const { dexcom } = appRouter.createCaller(createMockContext(null));
+    for (const call of [() => dexcom.alerts(day), () => dexcom.events(day), () => dexcom.devices()]) await expect(call()).rejects.toThrow(/Sign in required/);
+  });
+
+  it("say so when no tokens exist", async () => {
+    const { dexcom } = appRouter.createCaller(createViewerContext());
+    for (const call of [() => dexcom.alerts(day), () => dexcom.events(day), () => dexcom.devices()]) await expect(call()).rejects.toThrow(/Not connected to Dexcom/);
+  });
+
+  it("check the dates as dexcom.egvs does, before asking Dexcom", async () => {
+    const { dexcom } = appRouter.createCaller(createViewerContext());
+    for (const call of [dexcom.alerts, dexcom.events]) {
+      await expect(call({ ...day, endDate: "2024-02-15T00:00:00" })).rejects.toThrow(/exceeds the Dexcom API maximum of 30 days/);
+      await expect(call({ ...day, endDate: "2023-12-31T00:00:00" })).rejects.toThrow(/startDate must be before endDate/);
+      await expect(call({ ...day, startDate: "not-a-date" })).rejects.toThrow(/Invalid date format/);
+    }
+  });
+});
+
 describe("auth.me", () => {
   it("reports the caller's role", async () => {
     const caller = appRouter.createCaller(createViewerContext());
