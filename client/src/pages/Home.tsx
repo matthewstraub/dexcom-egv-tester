@@ -13,6 +13,11 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { LiveGlucoseCard } from "@/components/LiveGlucoseCard";
 import { ChartRangeControl } from "@/components/ChartRangeControl";
 import { GlucoseSummaryCard } from "@/components/GlucoseSummaryCard";
+import { LANE_PX } from "@/components/ActivityLane";
+import { ACTIVITY_VIEW_HEIGHT, ActivityView, type ActivityLayout } from "@/components/ActivityView";
+import { AlertSettingsCard } from "@/components/AlertSettingsCard";
+import { alertMarks, eventMarks, glucoseLookup, readRecords } from "@/lib/activity";
+import { deviceSettings } from "@/lib/alertSettings";
 import { GLUCOSE_LIMITS, parseUtc } from "@/lib/glucose";
 import { summarizeGlucose } from "@/lib/glucoseStats";
 import { PROFILE_MIN_DAYS } from "@/lib/dayProfile";
@@ -52,11 +57,16 @@ const TAB_TRIGGER_CLS =
   "font-mono text-xs data-[state=active]:bg-card h-auto min-h-8 w-full whitespace-normal py-1.5 leading-tight sm:h-[calc(100%-1px)] sm:w-auto sm:whitespace-nowrap sm:py-1";
 
 /** The ways to look at the fetched readings. One card shows one at a time, starting with the timeline. */
-type DataView = "timeline" | "average" | "stats";
-const DATA_VIEWS: ReadonlyArray<{ value: DataView; label: string }> = [
+type DataView = "timeline" | "average" | "stats" | "alerts";
+const DATA_VIEWS: ReadonlyArray<{ value: DataView; label: string; short?: string }> = [
   { value: "timeline", label: "Timeline" },
-  { value: "average", label: "Average day" },
-  { value: "stats", label: "Statistics" },
+  { value: "average", label: "Average day", short: "Average" },
+  { value: "stats", label: "Statistics", short: "Stats" },
+  { value: "alerts", label: "Alerts" },
+];
+const ACTIVITY_LAYOUTS: ReadonlyArray<{ value: ActivityLayout; label: string }> = [
+  { value: "counts", label: "Counts" },
+  { value: "list", label: "List" },
 ];
 const STATS_GROUPINGS: ReadonlyArray<{ value: StatsGrouping; label: string }> = [
   { value: "hour", label: "By hour" },
@@ -68,14 +78,15 @@ const BELOW_VIEW: Record<DataView, string> = {
   timeline: "min-h-15 sm:min-h-9.5 lg:min-h-0",
   average: "min-h-24.5 sm:min-h-15.25 lg:min-h-9.75",
   stats: "min-h-15 sm:min-h-9.5 md:min-h-0",
+  alerts: "min-h-16 sm:min-h-8 lg:min-h-4",
 };
 
 /**
  * Placeholder shown in the selected view while an EGV query is in flight.
  *
- * Reserves the view's height so the page does not jump when it lands: h-80
- * for a chart, the full table for the statistics, and the lines below them,
- * which the summary follows on a phone and the raw response on wider screens.
+ * Reserves the view's height so the page does not jump when it lands: a chart
+ * with its lane, a full table or a list, and the lines below them, which the
+ * summary follows on a phone and the alert settings on wider screens.
  * Both animations here are opacity/transform only — animate-pulse and
  * animate-spin run on the compositor, so they keep moving through the
  * main-thread work of rendering several thousand points, which is precisely
@@ -83,9 +94,10 @@ const BELOW_VIEW: Record<DataView, string> = {
  */
 function DataViewSkeleton({ view, statsBy, days }: { view: DataView; statsBy: StatsGrouping; days: number | null }) {
   const label = days === null ? null : days >= 1 ? String(Math.round(days)) : days.toFixed(1);
+  const height = { timeline: 320 + LANE_PX, average: 320, stats: STATS_TABLE_HEIGHT[statsBy], alerts: ACTIVITY_VIEW_HEIGHT }[view];
   return (
     <>
-      <Skeleton className="w-full h-80 rounded-md" style={view === "stats" ? { height: STATS_TABLE_HEIGHT[statsBy] } : undefined} />
+      <Skeleton className="w-full rounded-md" style={{ height }} />
       <div className={"flex flex-wrap content-start items-center gap-x-2 gap-y-1 mt-4 text-xs font-mono text-muted-foreground " + BELOW_VIEW[view]}>
         <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
         <span>
@@ -272,6 +284,7 @@ export default function Home() {
   const [timezone, setTimezone] = useState<TimezoneMode>("local");
   const [view, setView] = useState<DataView>("timeline");
   const [statsBy, setStatsBy] = useState<StatsGrouping>("hour");
+  const [activityLayout, setActivityLayout] = useState<ActivityLayout>("counts");
 
   const localAbbr = getLocalTimezoneAbbr();
   const localName = getLocalTimezoneName();
@@ -301,10 +314,29 @@ export default function Home() {
   const apiStartDate = inputToApiDate(startDate, timezone);
   const apiEndDate = inputToApiDate(endDate, timezone);
 
-  const egvQuery = trpc.dexcom.egvs.useQuery(
-    { startDate: apiStartDate, endDate: apiEndDate, env: dexcomEnv },
-    { enabled: queryEnabled && !!startDate && !!endDate, refetchOnWindowFocus: false, retry: false }
+  const queryWindow = { startDate: apiStartDate, endDate: apiEndDate, env: dexcomEnv };
+  const queryOptions = { enabled: queryEnabled && !!startDate && !!endDate, refetchOnWindowFocus: false, retry: false } as const;
+  const egvQuery = trpc.dexcom.egvs.useQuery(queryWindow, queryOptions);
+  // Extras for the same window. The page works without them, so a failure is only noted in the lane.
+  const alertsQuery = trpc.dexcom.alerts.useQuery(queryWindow, queryOptions);
+  const eventsQuery = trpc.dexcom.events.useQuery(queryWindow, queryOptions);
+  const devicesQuery = trpc.dexcom.devices.useQuery(
+    { env: dexcomEnv },
+    { enabled: dexcomStatus.data?.connected === true, refetchOnWindowFocus: false, retry: false }
   );
+  const alerts = useMemo(() => readRecords(alertsQuery.data, alertMarks), [alertsQuery.data]);
+  const events = useMemo(() => readRecords(eventsQuery.data, eventMarks), [eventsQuery.data]);
+  const marks = useMemo(() => [...(alerts ?? []), ...(events ?? [])].sort((a, b) => a.time - b.time), [alerts, events]);
+  const devices = useMemo(() => readRecords(devicesQuery.data, deviceSettings) ?? [], [devicesQuery.data]);
+  // Only while there's nothing to show: if trying again fails, what was already loaded stays, with a warning.
+  const missing = (loaded: unknown, query: { data?: unknown; error: unknown }, what: string) =>
+    loaded ? undefined : query.data || query.error ? `Couldn't load ${what}` : `Loading ${what}\u2026`;
+  const alertsNote = missing(alerts, alertsQuery, "Dexcom's alerts");
+  const eventsNote = missing(events, eventsQuery, "logged events");
+  const outOfDate = [
+    alerts && alertsQuery.error && !alertsQuery.isFetching && "Dexcom's alerts",
+    events && eventsQuery.error && !eventsQuery.isFetching && "logged events",
+  ].filter(Boolean).join(" or ");
 
   // Live readings from Dexcom Share, refreshed each minute while the tab is
   // visible. Production only: this is the real account, and it must never be
@@ -439,7 +471,7 @@ export default function Home() {
     // query still holds the old window, and would fetch that one.
     if (queryEnabled && utcStart === apiStartDate && utcEnd === apiEndDate) {
       // cancelRefetch: false makes two quick presses share one request.
-      void egvQuery.refetch({ cancelRefetch: false });
+      for (const query of [egvQuery, alertsQuery, eventsQuery]) void query.refetch({ cancelRefetch: false });
     } else {
       setQueryEnabled(true);
     }
@@ -532,6 +564,9 @@ export default function Home() {
     [egvRecords, apiStartDate, apiEndDate]
   );
   const avgGlucose = summary?.mean ?? null;
+  // Memoized, so the chart's lane is only redrawn when something in it changes.
+  const glucoseAt = useMemo(() => glucoseLookup(egvRecords ?? []), [egvRecords]);
+  const activity = useMemo(() => ({ marks, alertsNote, eventsNote, glucoseAt }), [marks, alertsNote, eventsNote, glucoseAt]);
   const baseUrl = DEXCOM_BASE_URLS[dexcomEnv];
   const isProduction = dexcomEnv === "production";
 
@@ -822,11 +857,13 @@ export default function Home() {
                       </div>
                       {view === "stats"
                         ? comparesDays && <SegmentedControl label="Group by" value={statsBy} options={STATS_GROUPINGS} onChange={setStatsBy} />
-                        : isAdmin && <ChartRangeControl range={chartRange} />}
+                        : view === "alerts"
+                          ? <SegmentedControl label="Show" value={activityLayout} options={ACTIVITY_LAYOUTS} onChange={setActivityLayout} />
+                          : isAdmin && <ChartRangeControl range={chartRange} />}
                     </div>
                   </CardHeader>
                   <CardContent>
-                    {view !== "timeline" && !comparesDays ? (
+                    {(view === "average" || view === "stats") && !comparesDays ? (
                       <NeedsMoreDays onLoad={() => handlePreset(14 * 24)} disabled={egvQuery.isFetching} />
                     ) : egvQuery.isFetching ? (
                       <DataViewSkeleton view={view} statsBy={statsBy} days={rangeDays} />
@@ -834,9 +871,17 @@ export default function Home() {
                       <AverageDayChart ref={chartRef} records={egvRecords!} timezone={timezone} yRange={chartRange} days={rangeDays!} />
                     ) : view === "stats" ? (
                       <GlucoseStatsTable records={egvRecords!} timezone={timezone} by={statsBy} />
+                    ) : view === "alerts" ? (
+                      <>
+                        <ActivityView layout={activityLayout} activity={activity} timezone={timezone} days={rangeDays!} />
+                        <p className={"mt-4 text-[10px] leading-4 font-mono text-muted-foreground " + BELOW_VIEW.alerts}>
+                          These come with Dexcom's official data, about an hour behind.
+                          {devices.some((device) => device.isG7App) && " The G7 app shares logged insulin and fingersticks, but not meals or exercise."}
+                        </p>
+                      </>
                     ) : (
                       <>
-                        <EgvChart ref={chartRef} records={egvRecords!} timezone={timezone} yRange={chartRange} />
+                        <EgvChart ref={chartRef} records={egvRecords!} timezone={timezone} yRange={chartRange} activity={activity} />
                         {/* Same height as the placeholder's, with or without the live entry. */}
                         <div className={"flex flex-wrap content-start items-center gap-x-4 gap-y-1.5 mt-4 text-xs font-mono text-muted-foreground " + BELOW_VIEW.timeline}>
                           <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 shrink-0 bg-[oklch(0.75_0.15_60)]" /><span>{GLUCOSE_LIMITS.low} / {GLUCOSE_LIMITS.high} mg/dL thresholds</span></div>
@@ -848,6 +893,12 @@ export default function Home() {
                           )}
                         </div>
                       </>
+                    )}
+                    {outOfDate && (view === "timeline" || view === "alerts") && !egvQuery.isFetching && (
+                      <div className="flex items-start gap-2 mt-3 px-3 py-2 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs font-mono text-amber-400">
+                        <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>Couldn't update {outOfDate}, so the newest may be missing. Press Fetch to try again.</span>
+                      </div>
                     )}
                     {merge?.status === "mismatch" && (
                       <div className="flex items-start gap-2 mt-3 px-3 py-2 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs font-mono text-amber-400">
@@ -863,8 +914,13 @@ export default function Home() {
               </div>
             )}
 
+            {devices.map((device) => <AlertSettingsCard key={device.name} device={device} timezone={timezone} />)}
+
             {egvQuery.data && <JsonViewer data={egvQuery.data} title={`Response \u2014 GET /v3/users/self/egvs (${dexcomEnv})`} maxHeight="500px" />}
             {dataRange.data && <JsonViewer data={dataRange.data} title={`Response \u2014 GET /v3/users/self/dataRange (${dexcomEnv})`} maxHeight="300px" />}
+            {([["devices", devicesQuery.data], ["alerts", alertsQuery.data], ["events", eventsQuery.data]] as const).map(
+              ([path, data]) => data && <JsonViewer key={path} data={data} title={`Response \u2014 GET /v3/users/self/${path} (${dexcomEnv})`} maxHeight="500px" startCollapsed />
+            )}
           </TabsContent>
 
           <TabsContent value="info" className="space-y-6">

@@ -11,7 +11,14 @@ const db = vi.hoisted(() => ({ row: null as null | Record<string, unknown>, upda
 vi.mock("./db", () => ({
   getDb: async () => ({
     select: () => ({ from: () => ({ where: () => ({ limit: async () => (db.row ? [db.row] : []) }) }) }),
-    update: () => ({ set: (values: unknown) => ({ where: async () => void db.updates.push(values) }) }),
+    update: () => ({
+      set: (values: Record<string, unknown>) => ({
+        where: async () => {
+          db.updates.push(values);
+          Object.assign(db.row!, values);
+        },
+      }),
+    }),
   }),
 }));
 
@@ -19,11 +26,16 @@ import {
   DEXCOM_TIMEOUT_MS,
   describeDexcomError,
   exchangeCodeForTokens,
+  fetchAlerts,
   fetchDataRange,
+  fetchDevices,
   fetchEgvData,
+  fetchEvents,
   getValidAccessToken,
   refreshAccessToken,
 } from "./dexcom";
+import { appRouter } from "./routers";
+import { createViewerContext } from "./testHelpers";
 
 // Placeholders only.
 const SECRET = "client-secret-PLACEHOLDER";
@@ -101,6 +113,85 @@ describe("a failed token refresh", () => {
   });
 });
 
+describe("calls made together when the token has expired", () => {
+  /** Dexcom's rule: each refresh token works once, and brings the next one. */
+  let current: string;
+  let refreshes: number;
+  beforeEach(() => {
+    current = REFRESH_TOKEN;
+    refreshes = 0;
+    db.row = { accessToken: "old-access", refreshToken: REFRESH_TOKEN, expiresAt: new Date(Date.now() - 1000) };
+    db.updates = [];
+    axiosMock.post.mockImplementation(async (_url: string, body: string) => {
+      if (new URLSearchParams(body).get("refresh_token") !== current) throw tokenError({ status: 400, data: { error: "invalid_grant" } });
+      current = `refresh-${++refreshes}`;
+      return { data: { access_token: `access-${refreshes}`, refresh_token: current, expires_in: 7200 } };
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    axiosMock.post.mockReset();
+  });
+
+  it("share one refresh, and later ones use what it saved", async () => {
+    const together = () => Promise.all([1, 2, 3, 4].map(() => getValidAccessToken(1, "production")));
+    expect(await together()).toEqual(["access-1", "access-1", "access-1", "access-1"]);
+    expect(await getValidAccessToken(1, "production")).toBe("access-1");
+    expect(db.updates).toHaveLength(1);
+    db.row!.expiresAt = new Date(Date.now() - 1000);
+    expect(await together()).toEqual(["access-2", "access-2", "access-2", "access-2"]);
+  });
+
+  it("don't share it across environments, or keep a failure for later", async () => {
+    axiosMock.post.mockRejectedValueOnce(tokenError()).mockRejectedValueOnce(tokenError());
+    expect(await Promise.all([getValidAccessToken(1, "sandbox"), getValidAccessToken(1, "production")])).toEqual([null, null]);
+    expect(axiosMock.post).toHaveBeenCalledTimes(2);
+    expect(await getValidAccessToken(1, "production")).toBe("access-1");
+  });
+
+  it("don't wait on one that hangs for ever", async () => {
+    vi.useFakeTimers();
+    axiosMock.post.mockReturnValueOnce(new Promise(() => {}));
+    void getValidAccessToken(1, "production");
+    await vi.advanceTimersByTimeAsync(DEXCOM_TIMEOUT_MS + 10_000);
+    expect(await getValidAccessToken(1, "production")).toBe("access-1");
+  });
+});
+
+describe("dexcom.alerts, events and devices", () => {
+  const range = { startDate: "2026-10-13T00:00:00", endDate: "2026-10-14T00:00:00" };
+  const env = "production" as const;
+  const call = {
+    alerts: () => appRouter.createCaller(createViewerContext()).dexcom.alerts({ ...range, env }),
+    events: () => appRouter.createCaller(createViewerContext()).dexcom.events({ ...range, env }),
+    devices: () => appRouter.createCaller(createViewerContext()).dexcom.devices({ env }),
+  };
+  beforeEach(() => {
+    db.row = { accessToken: "access-PLACEHOLDER", refreshToken: REFRESH_TOKEN, expiresAt: new Date(Date.now() + 3_600_000) };
+  });
+  afterEach(() => void axiosMock.get.mockReset());
+
+  it.each([["alerts", range], ["events", range], ["devices", undefined]] as const)("%s hands on Dexcom's answer as it came", async (name, params) => {
+    const answer = { recordType: name, recordVersion: "3.0", userId: "u", records: [{ recordId: "r", somethingNew: true }] };
+    axiosMock.get.mockResolvedValue({ data: answer });
+    expect(await call[name]()).toEqual(answer);
+    expect(axiosMock.get).toHaveBeenCalledTimes(1);
+    expect(axiosMock.get).toHaveBeenCalledWith(
+      `https://api.dexcom.com/v3/users/self/${name}`,
+      expect.objectContaining({ params, headers: { Authorization: "Bearer access-PLACEHOLDER" } })
+    );
+  });
+
+  it.each(["alerts", "events", "devices"] as const)("%s says what couldn't be fetched, without the token", async (name) => {
+    axiosMock.get.mockRejectedValue(Object.assign(new Error("timeout"), { config: { headers: { Authorization: "Bearer access-PLACEHOLDER" } } }));
+    const failure = await call[name]().catch((err: unknown) => err);
+    expect((failure as Error).message).toBe(`Failed to fetch ${name} from Dexcom`);
+    expect(inspect(failure, { depth: 8 })).not.toContain("PLACEHOLDER");
+  });
+});
+
 describe("Dexcom request timeouts", () => {
   afterEach(() => {
     axiosMock.post.mockReset();
@@ -114,12 +205,15 @@ describe("Dexcom request timeouts", () => {
     await refreshAccessToken("refresh", "sandbox");
     await fetchEgvData("access", "2026-10-13T00:00:00", "2026-10-14T00:00:00", "sandbox");
     await fetchDataRange("access", "sandbox");
+    await fetchAlerts("access", "2026-10-13T00:00:00", "2026-10-14T00:00:00", "sandbox");
+    await fetchEvents("access", "2026-10-13T00:00:00", "2026-10-14T00:00:00", "sandbox");
+    await fetchDevices("access", "sandbox");
 
     const configs = [
       ...axiosMock.post.mock.calls.map((call) => call[2]),
       ...axiosMock.get.mock.calls.map((call) => call[1]),
     ];
-    expect(configs).toHaveLength(4);
+    expect(configs).toHaveLength(7);
     for (const config of configs) expect(config.timeout).toBe(DEXCOM_TIMEOUT_MS);
   });
 });

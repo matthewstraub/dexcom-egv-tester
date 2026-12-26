@@ -9,12 +9,16 @@ import {
   getValidAccessToken,
   fetchEgvData,
   fetchDataRange,
+  fetchAlerts,
+  fetchDevices,
+  fetchEvents,
   disconnectDexcom,
 } from "./dexcom";
 import { getLatestShareResult } from "./dexcomShare";
 import { chartRangeSchema, getChartRange, saveChartRange } from "./settings";
 
 const dexcomEnvSchema = z.enum(["sandbox", "production"]);
+const windowSchema = z.object({ startDate: z.string(), endDate: z.string(), env: dexcomEnvSchema.optional() });
 
 /**
  * All Dexcom tokens are stored under this fixed user ID: there is one Dexcom
@@ -22,6 +26,35 @@ const dexcomEnvSchema = z.enum(["sandbox", "production"]);
  * site sign-in (see _core/session.ts), not per user.
  */
 const SINGLE_USER_ID = 1;
+
+/** Dexcom refuses a window that's backwards or longer than 30 days, so say so before asking it. */
+function checkWindow(startDate: string, endDate: string) {
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+    throw new Error("Invalid date format. Please use ISO 8601 format (e.g. 2024-01-15T10:30:00).");
+  }
+  if (start >= end) {
+    throw new Error("startDate must be before endDate.");
+  }
+  const diffDays = (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24);
+  if (diffDays > 30) {
+    throw new Error(
+      `Date range exceeds the Dexcom API maximum of 30 days. Your range is ${diffDays.toFixed(1)} days. Please narrow your query window.`
+    );
+  }
+}
+
+/** Ask Dexcom for something besides the readings. A failure names what couldn't be fetched, never the request. */
+async function fromDexcom<T>(what: string, env: DexcomEnv, fetch: (accessToken: string) => Promise<T>): Promise<T> {
+  const accessToken = await getValidAccessToken(SINGLE_USER_ID, env);
+  if (!accessToken) throw new Error("Not connected to Dexcom. Please authorize first.");
+  try {
+    return await fetch(accessToken);
+  } catch (err: any) {
+    throw new Error(err?.response?.data?.message || `Failed to fetch ${what} from Dexcom`);
+  }
+}
 
 export const appRouter = router({
   system: systemRouter,
@@ -88,32 +121,11 @@ export const appRouter = router({
 
     /** Fetch EGV data for a given date range */
     egvs: viewerProcedure
-      .input(
-        z.object({
-          startDate: z.string(),
-          endDate: z.string(),
-          env: dexcomEnvSchema.optional(),
-        })
-      )
+      .input(windowSchema)
       .query(async ({ input }) => {
         const env: DexcomEnv = input.env ?? "sandbox";
 
-        // Validate date range (Dexcom API max 30 days)
-        const start = new Date(input.startDate);
-        const end = new Date(input.endDate);
-        if (isNaN(start.getTime()) || isNaN(end.getTime())) {
-          throw new Error("Invalid date format. Please use ISO 8601 format (e.g. 2024-01-15T10:30:00).");
-        }
-        if (start >= end) {
-          throw new Error("startDate must be before endDate.");
-        }
-        const diffMs = end.getTime() - start.getTime();
-        const diffDays = diffMs / (1000 * 60 * 60 * 24);
-        if (diffDays > 30) {
-          throw new Error(
-            `Date range exceeds the Dexcom API maximum of 30 days. Your range is ${diffDays.toFixed(1)} days. Please narrow your query window.`
-          );
-        }
+        checkWindow(input.startDate, input.endDate);
 
         const accessToken = await getValidAccessToken(SINGLE_USER_ID, env);
         if (!accessToken) {
@@ -138,6 +150,26 @@ export const appRouter = router({
           throw new Error(msg || "Failed to fetch EGV data from Dexcom");
         }
       }),
+
+    /** The alerts Dexcom raised in a window. An hour behind, like the official readings. */
+    alerts: viewerProcedure.input(windowSchema).query(({ input }) => {
+      checkWindow(input.startDate, input.endDate);
+      const env = input.env ?? "sandbox";
+      return fromDexcom("alerts", env, (token) => fetchAlerts(token, input.startDate, input.endDate, env));
+    }),
+
+    /** What was logged in the Dexcom app in a window. */
+    events: viewerProcedure.input(windowSchema).query(({ input }) => {
+      checkWindow(input.startDate, input.endDate);
+      const env = input.env ?? "sandbox";
+      return fromDexcom("events", env, (token) => fetchEvents(token, input.startDate, input.endDate, env));
+    }),
+
+    /** The devices in use, with their alert settings. */
+    devices: viewerProcedure.input(z.object({ env: dexcomEnvSchema }).optional()).query(({ input }) => {
+      const env = input?.env ?? "sandbox";
+      return fromDexcom("devices", env, (token) => fetchDevices(token, env));
+    }),
   }),
 
   settings: router({

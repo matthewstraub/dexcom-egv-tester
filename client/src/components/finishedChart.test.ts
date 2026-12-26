@@ -1,6 +1,7 @@
 import { cloneElement, createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import type { Mark } from "@/lib/activity";
 import { TOUCH_MARKS } from "@/lib/export";
 
 // Recharts animates by default only where it finds a browser. With this it does
@@ -71,6 +72,38 @@ describe("a chart that has been told to finish, as the PNG export does", () => {
   it("shows the whole average day, with the limits still dashed", () => {
     expect(draw(averageDay, true)).toEqual({ clippedAreas: 2, lines: ["0px 0px"], limits: ["4 4"] });
     expect(draw(averageDay, false)).toEqual({ clippedAreas: 0, lines: ["solid"], limits: ["4 4"] });
+  });
+});
+
+describe("the lane under the timeline", () => {
+  const [start, end] = [records[0]!, records.at(-1)!].map((r) => Date.parse(r.systemTime)) as [number, number];
+  const at = (share: number) => start + share * (end - start);
+  const mark = (more: Partial<Mark>): Mark => ({ id: "low", kind: "low", row: "low", label: "Low", time: at(0.25), end: at(0.5), acknowledged: null, amount: null, value: null, ...more });
+  const drawn = (activity?: { marks: Mark[]; glucoseAt: () => null }) => {
+    animate = false;
+    return renderToStaticMarkup(createElement(EgvChart, { ...props, activity }));
+  };
+
+  // Recharts places the lane and tells it where its axis is, so an update could move it or leave it out.
+  it("puts everything at its time on the chart's own axis, as far as the official readings go", () => {
+    const markup = drawn({ marks: [mark({}), mark({ id: "dose", kind: "fastInsulin", row: "logged", time: at(0.75), end: null })], glucoseAt: () => null });
+    const level = /recharts-cartesian-grid-horizontal.*?<line [^>]*>/s.exec(markup)![0];
+    const [left, right] = ["x1", "x2"].map((name) => Number(new RegExp(` ${name}="([\\d.]+)"`).exec(level)![1])) as [number, number];
+    const lane = markup.slice(markup.indexOf("<g data-lane"));
+    const found = (pattern: RegExp) => Array.from(lane.matchAll(pattern), ([, x, width]) => [Number(x), Number(width)]);
+    const x = (share: number) => left + share * (right - left);
+    const [bar] = found(/<rect x="([\d.]+)" y="[\d.]+" width="(3)"/g);
+    const [tail] = found(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="6"/g);
+    const [icon] = found(/<svg [^>]*width="(14)"[^>]* x="([\d.]+)"/g).map(([size, from]) => from! + size! / 2);
+    const [backdrop] = found(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="14" rx="2"/g);
+    expect(bar![0]).toBeCloseTo(x(0.25), 3);
+    expect(tail![0]! + tail![1]!).toBeCloseTo(x(0.5), 3);
+    expect(icon).toBeCloseTo(x(0.75), 3);
+    expect(backdrop![0]! + backdrop![1]!).toBeCloseTo(x(371 / 383), 3);
+  });
+
+  it("isn't there without alerts to show", () => {
+    expect(drawn()).not.toContain("data-lane");
   });
 });
 

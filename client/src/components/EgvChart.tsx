@@ -1,6 +1,7 @@
-import { useId, useMemo, useRef, forwardRef } from "react";
+import { useCallback, useId, useMemo, useRef, forwardRef } from "react";
 import {
   ComposedChart,
+  Customized,
   Area,
   Line,
   XAxis,
@@ -16,6 +17,8 @@ import { formatTime, formatDateTime, formatDateTimeShort } from "@/lib/timezone"
 import { GLUCOSE_LIMITS, getGlucoseColor, TREND_ARROWS } from "@/lib/glucose";
 import { drawTimings, excursionGradientOffset, yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
 import { useFinishableChart, type ChartHandle } from "@/hooks/useFinishableChart";
+import { ActivityLane, LANE_PX, LaneTip, MarkLines, type LanePick, type LaneTipHandle } from "@/components/ActivityLane";
+import type { Activity } from "@/lib/activity";
 
 /** Excursion shading, in the colours of high and low readings. */
 const HIGH_SHADE = { color: "oklch(0.75 0.15 60)", opacity: 0.35 };
@@ -41,9 +44,11 @@ interface EgvChartProps {
   timezone: TimezoneMode;
   /** Vertical range in mg/dL; widened automatically to fit any reading outside it. */
   yRange?: ChartRange;
+  /** Alerts and logged events for the lane under the plot, oldest first. Without them there's no lane. */
+  activity?: Activity;
 }
 
-export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart({ records, timezone, yRange = CHART_RANGE_DEFAULT }, ref) {
+export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart({ records, timezone, yRange = CHART_RANGE_DEFAULT, activity }, ref) {
   // Official and live readings are drawn as separate series: `value` (solid)
   // and `liveValue` (dashed). The last official point carries both, so the
   // dashed line picks up exactly where the solid one ends.
@@ -107,6 +112,12 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
   const shadingDrawn = useRef(false);
   const { box, animate } = useFinishableChart(ref, chartData);
 
+  const lanePx = activity ? LANE_PX : 0;
+  const tip = useRef<LaneTipHandle>(null);
+  const showTip = useCallback((pick: LanePick | null) => tip.current?.show(pick), []);
+  /** Alerts come with the official readings, so they reach as far as those do. */
+  const officialEnd = useMemo(() => chartData.findLast(p => p.source === "official")?.time ?? 0, [chartData]);
+
   if (chartData.length === 0) {
     return (
       <div className="flex items-center justify-center h-64 text-muted-foreground font-mono text-sm">
@@ -116,7 +127,7 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
   }
 
   return (
-    <div className="w-full h-80" ref={box}>
+    <div className="relative w-full" style={{ height: 320 + lanePx }} ref={box}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
           <defs>
@@ -173,7 +184,10 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
             tick={{ fontSize: isMultiDay ? 10 : 11, fontFamily: "Fira Code" }}
             angle={isMultiDay ? -25 : 0}
             textAnchor={isMultiDay ? "end" : "middle"}
-            height={isMultiDay ? 50 : 30}
+            // The lane sits between the plot and its time labels.
+            height={(isMultiDay ? 50 : 30) + lanePx}
+            tickSize={6 + lanePx}
+            {...(activity && { tickLine: { stroke: "oklch(0.3 0.02 264)" } })}
           />
           <YAxis
             domain={yAxis.domain}
@@ -183,9 +197,13 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
             tickFormatter={(val) => `${val}`}
           />
           <Tooltip
-            content={({ active, payload }) => {
+            content={({ active, payload, viewBox }) => {
               if (!active || !payload?.length) return null;
               const d = payload[0].payload;
+              // Whatever happened around this reading, or on a long range, within a pixel or so of it.
+              const span = chartData[chartData.length - 1].time - chartData[0].time;
+              const reach = Math.max(7.5 * 60_000, (1.5 * span) / (viewBox?.width || 1));
+              const near = activity?.marks.filter(m => Math.abs(m.time - d.time) <= reach) ?? [];
               const trendArrow = TREND_ARROWS[d.trend] || "";
               return (
                 <div className="bg-[oklch(0.19_0.016_264)] border border-border rounded-lg px-3 py-2 shadow-lg">
@@ -208,6 +226,11 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
                   {d.trendRate !== null && (
                     <div className="font-mono text-xs text-muted-foreground mt-0.5">
                       Rate: {d.trendRate.toFixed(1)} mg/dL/min
+                    </div>
+                  )}
+                  {near.length > 0 && (
+                    <div className="mt-2 border-t border-border pt-2">
+                      <MarkLines marks={near} timezone={timezone} />
                     </div>
                   )}
                 </div>
@@ -270,8 +293,10 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
               strokeWidth: 2,
             }}
           />
+          {activity && <Customized component={ActivityLane} activity={activity} coveredTo={officialEnd} onPick={showTip} />}
         </ComposedChart>
       </ResponsiveContainer>
+      {activity && <LaneTip ref={tip} timezone={timezone} glucoseAt={activity.glucoseAt} bottom={lanePx + (isMultiDay ? 50 : 30) + 6} />}
     </div>
   );
 });

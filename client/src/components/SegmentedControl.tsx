@@ -3,7 +3,8 @@ export function SegmentedControl<T extends string>({ label, value, options, onCh
   /** What is being chosen, for screen readers. */
   label: string;
   value: T;
-  options: ReadonlyArray<{ value: T; label: string }>;
+  /** `short` replaces the label on phones, to keep the row on one line. */
+  options: ReadonlyArray<{ value: T; label: string; short?: string }>;
   onChange: (value: T) => void;
 }) {
   return (
@@ -21,7 +22,7 @@ export function SegmentedControl<T extends string>({ label, value, options, onCh
               : "border-transparent text-muted-foreground hover:text-foreground")
           }
         >
-          {option.label}
+          {option.short ? <><span className="sm:hidden">{option.short}</span><span className="max-sm:hidden">{option.label}</span></> : option.label}
         </button>
       ))}
     </div>
