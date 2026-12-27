@@ -1,8 +1,8 @@
 /**
  * Why a row of alerts or logged events is empty, from the alert settings of the
  * devices in use and the readings in the range. Unexplained, an empty High row
- * looks like a fault: the chart shades highs from 180, but the alert may be set
- * well above that.
+ * looks like a fault: the chart shades everything above the target, but the
+ * alert may be set well above that.
  *
  * The settings are the ones last sent, so a change partway through the range
  * doesn't show. That's why it says no alert is on record, not that none sounded,
@@ -11,7 +11,7 @@
 import type { AlertName, AlertSetting } from "../../../shared/dexcomActivity";
 import type { AlertKind, LaneRow } from "./activity";
 import type { DeviceSettings } from "./alertSettings";
-import { formatDuration, READING_INTERVAL_MS, usableReadings, valueStats, type GlucoseRecord } from "./glucoseStats";
+import { formatDuration, READING_INTERVAL_MS, usableReadings, type GlucoseRecord, type Reading as TimedValue } from "./glucoseStats";
 
 /** The same explanation at different lengths, longest first. */
 type Reason = string[];
@@ -23,7 +23,7 @@ export interface WhyEmpty {
   kinds: Partial<Record<AlertKind, Reason>>;
 }
 
-type Reading = ReturnType<typeof usableReadings>[number] & { isLive: boolean };
+type Reading = TimedValue & { isLive: boolean };
 
 const OFF: Reason = ["Alert is off"];
 const isOff = (settings: AlertSetting[]) => settings.length > 0 && settings.every((s) => !s.enabled);
@@ -55,14 +55,16 @@ function longestStretch(readings: Reading[], isPast: (reading: Reading) => boole
 function limitReason(side: "above" | "below", settings: AlertSetting[], readings: Reading[]): Reason | null {
   if (isOff(settings)) return OFF;
   const on = settings.filter((s) => s.enabled);
-  const range = valueStats(readings.map((r) => r.value));
-  if (!on.length || !range || on.some((s) => typeof s.value !== "number" || s.unit !== "mg/dL")) return null;
+  if (!on.length || !readings.length || on.some((s) => typeof s.value !== "number" || s.unit !== "mg/dL")) return null;
 
   // With a schedule or a second device there can be several limits. This is the one reached first.
   const limits = on.map((s) => s.value!);
   const limit = side === "above" ? Math.min(...limits) : Math.max(...limits);
   const isPast = ({ value }: Reading) => (side === "above" ? value > limit : value < limit);
-  if (!readings.some(isPast)) return [`Alert set at ${limit}, ${side === "above" ? `highest was ${range.max}` : `lowest was ${range.min}`}`, `Never ${side} ${limit}`];
+  if (!readings.some(isPast)) {
+    const furthest = readings.reduce((far, { value }) => (side === "above" ? Math.max(far, value) : Math.min(far, value)), readings[0]!.value);
+    return [`Alert set at ${limit}, ${side === "above" ? "highest" : "lowest"} was ${furthest}`, `Never ${side} ${limit}`];
+  }
   // Which applied when isn't worked out, so where they differ there's no telling.
   const wait = waitOf(on[0]!);
   if (settings.some((s) => !s.enabled || s.value !== limit || waitOf(s) !== wait)) return null;

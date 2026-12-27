@@ -1,9 +1,11 @@
 import { useMemo, type ReactNode } from "react";
-import type { TimezoneMode } from "../../../shared/const";
+import { Moon } from "lucide-react";
+import type { GlucoseTargets, TimezoneMode } from "../../../shared/const";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { statsByHour, statsByWeekday } from "@/lib/dayProfile";
-import { BAND_COLORS, GLUCOSE_BANDS, GLUCOSE_LIMITS as L } from "@/lib/glucose";
+import { BAND_COLORS, bandRange, GLUCOSE_BANDS } from "@/lib/glucose";
 import { formatShare, usableReadings, valueStats, type GlucoseRecord, type ValueStats } from "@/lib/glucoseStats";
+import { describeHours, targetsOverDay } from "@/lib/targets";
 import { formatHour, formatWeekday } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 
@@ -63,17 +65,39 @@ function StatsRow({ label, stats, className }: { label: ReactNode; stats: ValueS
   );
 }
 
+/** What the bars' colours mean, and both targets when the night has its own. Hidden, it holds its place while the readings load. */
+export function StatsLegend({ targets, className }: { targets: GlucoseTargets; className?: string }) {
+  const { day, night } = targets;
+  return (
+    <div className={cn("mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-xs text-muted-foreground", className)}>
+      {GLUCOSE_BANDS.map(({ band, label }) => (
+        <div key={band} className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: BAND_COLORS[band] }} />
+          <span>{label} <span className="text-[10px]">{bandRange(band, targets)}</span></span>
+        </div>
+      ))}
+      {night && <span>Target {day.low}–{day.high}, <Moon className="inline h-3 w-3 align-[-1px]" /> {night.low}–{night.high} from {describeHours(night.from, night.to, night.timeZone)}</span>}
+    </div>
+  );
+}
+
 /** Time in range, average and spread for each hour of the day or each weekday, with every reading totalled below. */
-export function GlucoseStatsTable({ records, timezone, by }: {
+export function GlucoseStatsTable({ records, timezone, targets, by }: {
   records: ReadonlyArray<GlucoseRecord>;
   timezone: TimezoneMode;
+  targets: GlucoseTargets;
   by: StatsGrouping;
 }) {
   const rows = useMemo(
-    () => (by === "hour" ? statsByHour(records, timezone) : statsByWeekday(records, timezone)),
-    [records, timezone, by]
+    () => (by === "hour" ? statsByHour(records, timezone, targets) : statsByWeekday(records, timezone, targets)),
+    [records, timezone, targets, by]
   );
-  const all = useMemo(() => valueStats(usableReadings(records).map((r) => r.value)), [records]);
+  const readings = useMemo(() => usableReadings(records), [records]);
+  const all = useMemo(() => valueStats(readings, targets), [readings, targets]);
+  const { day, night } = targets;
+  const spans = useMemo(() => targetsOverDay(targets, timezone, readings), [targets, timezone, readings]);
+  /** Whether an hour has the night's target, judged by its middle: time zones can be half an hour apart. */
+  const isNight = (hour: number) => spans.find((s) => hour * 60 + 30 < s.to)!.isNight;
 
   return (
     <div>
@@ -82,9 +106,9 @@ export function GlucoseStatsTable({ records, timezone, by }: {
           <TableRow className="hover:bg-transparent">
             <Head className="text-left">{by === "hour" ? "Hour" : "Day"}</Head>
             <Head className="whitespace-normal text-left">Time in range</Head>
-            <Head note={`${L.low}–${L.high}`}>In range</Head>
-            <Head note={`<${L.low}`} className={FROM_SM}>Low</Head>
-            <Head note={`>${L.high}`} className={FROM_SM}>High</Head>
+            <Head note={night ? undefined : `${day.low}–${day.high}`}>In range</Head>
+            <Head note={night ? undefined : `<${day.low}`} className={FROM_SM}>Low</Head>
+            <Head note={night ? undefined : `>${day.high}`} className={FROM_SM}>High</Head>
             <Head note="mg/dL">Average</Head>
             <Head note="mg/dL" className={FROM_MD}>SD</Head>
             <Head note="mg/dL" className={FROM_MD}>Lowest</Head>
@@ -96,7 +120,7 @@ export function GlucoseStatsTable({ records, timezone, by }: {
           {rows.map((stats, i) =>
             by === "hour" ? (
               // A stronger line every six hours splits the day into night, morning, afternoon and evening.
-              <StatsRow key={i} label={formatHour(i, timezone)} stats={stats} className={i % 6 === 5 ? "border-border" : undefined} />
+              <StatsRow key={i} label={<span className="flex items-center gap-1.5">{formatHour(i, timezone)}{isNight(i) && <Moon role="img" aria-label="night target" className="h-3 w-3 text-muted-foreground" />}</span>} stats={stats} className={i % 6 === 5 ? "border-border" : undefined} />
             ) : (
               <StatsRow
                 key={i}
@@ -110,15 +134,7 @@ export function GlucoseStatsTable({ records, timezone, by }: {
           <StatsRow label="All" stats={all} />
         </TableFooter>
       </Table>
-      {/* Three rows on a phone even when two would do, so the loading placeholder always matches. */}
-      <div className="mt-4 flex flex-wrap content-start items-center gap-x-4 gap-y-1.5 font-mono text-xs text-muted-foreground max-sm:min-h-15">
-        {GLUCOSE_BANDS.map(({ band, label, range }) => (
-          <div key={band} className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: BAND_COLORS[band] }} />
-            <span>{label} <span className="text-[10px]">{range}</span></span>
-          </div>
-        ))}
-      </div>
+      <StatsLegend targets={targets} />
     </div>
   );
 }

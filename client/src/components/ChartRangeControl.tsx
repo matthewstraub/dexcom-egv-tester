@@ -40,7 +40,8 @@ export function ChartRangeControl({ range }: { range: ChartRange }) {
 
   const save = trpc.settings.setChartRange.useMutation({
     onSuccess: (saved) => {
-      utils.settings.get.setData(undefined, { chartRange: saved });
+      utils.settings.get.setData(undefined, (settings) => settings && { ...settings, chartRange: saved });
+      void utils.settings.get.invalidate(); // in case they hadn't loaded, or the target has changed since
       toast.success(`Chart range set to ${saved.min}–${saved.max} mg/dL`);
       setOpen(false);
     },
@@ -75,11 +76,11 @@ export function ChartRangeControl({ range }: { range: ChartRange }) {
           <div className="grid grid-cols-2 gap-2">
             <label className="space-y-1">
               <span className="text-xs font-mono text-muted-foreground">Min</span>
-              <Input type="number" inputMode="numeric" value={min} onChange={(e) => setMin(e.target.value)} className="font-mono text-sm" />
+              <Input type="number" inputMode="numeric" value={min} onChange={(e) => setMin(e.target.value)} className="font-mono" />
             </label>
             <label className="space-y-1">
               <span className="text-xs font-mono text-muted-foreground">Max</span>
-              <Input type="number" inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} className="font-mono text-sm" />
+              <Input type="number" inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} className="font-mono" />
             </label>
           </div>
           {problem && <p className="text-xs text-amber-400">{problem}</p>}

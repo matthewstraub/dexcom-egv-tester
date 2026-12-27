@@ -15,7 +15,7 @@ import {
   disconnectDexcom,
 } from "./dexcom";
 import { getLatestShareResult } from "./dexcomShare";
-import { chartRangeSchema, getChartRange, saveChartRange } from "./settings";
+import { chartRangeSchema, getChartRange, getTargets, saveChartRange, saveTargets, targetsSchema } from "./settings";
 
 const dexcomEnvSchema = z.enum(["sandbox", "production"]);
 const windowSchema = z.object({ startDate: z.string(), endDate: z.string(), env: dexcomEnvSchema.optional() });
@@ -174,10 +174,16 @@ export const appRouter = router({
 
   settings: router({
     /** Site-wide display settings, for everyone signed in. */
-    get: viewerProcedure.query(async () => ({ chartRange: await getChartRange() })),
+    get: viewerProcedure.query(async () => {
+      const [chartRange, targets] = await Promise.all([getChartRange(), getTargets()]);
+      return { chartRange, targets };
+    }),
 
     /** Set the EGV chart's vertical range for everyone. Admin only. */
     setChartRange: adminProcedure.input(chartRangeSchema).mutation(({ input }) => saveChartRange(input)),
+
+    /** Set what counts as in range, by day and at night, for everyone. Admin only. */
+    setTargets: adminProcedure.input(targetsSchema).mutation(({ input }) => saveTargets(input)),
   }),
 });
 

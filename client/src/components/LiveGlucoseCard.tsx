@@ -5,7 +5,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/hooks/useNow";
 import { getGlucoseColor, TREND_ARROWS } from "@/lib/glucose";
 import { formatTime } from "@/lib/timezone";
-import type { TimezoneMode } from "../../../shared/const";
+import { targetFinder } from "@/lib/targets";
+import type { GlucoseTargets, TimezoneMode } from "../../../shared/const";
 import type { AppRouter } from "../../../server/routers";
 
 type LiveResult = inferRouterOutputs<AppRouter>["dexcom"]["latest"];
@@ -31,11 +32,14 @@ export function LiveGlucoseCard({
   data,
   isLoading,
   timezone,
+  targets,
   className = "",
 }: {
   data: LiveResult | undefined;
   isLoading: boolean;
   timezone: TimezoneMode;
+  /** Null until they've loaded, which the reading can beat. It has no colour until then, rather than perhaps the wrong one. */
+  targets: GlucoseTargets | null;
   className?: string;
 }) {
   const now = useNow(30_000);
@@ -83,7 +87,7 @@ export function LiveGlucoseCard({
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <span
               className={"text-4xl font-mono font-bold tabular-nums " + (stale ? "opacity-60" : "")}
-              style={{ color: getGlucoseColor(latest.value) }}
+              style={targets ? { color: getGlucoseColor(latest.value, targetFinder(targets)(Date.parse(latest.systemTime))) } : undefined}
             >
               {latest.value}
             </span>

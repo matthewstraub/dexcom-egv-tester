@@ -11,6 +11,7 @@ The whole site sits behind a password. A **viewer** password opens the EGV Data 
 - **OAuth2 against either environment** — Sandbox (`sandbox-api.dexcom.com`, test users, no password) or Production (`api.dexcom.com`, real credentials and real patient data). The UI defaults to Production and warns you about it.
 - **EGV queries** with one-click ranges from 24 hours to 30 days, and a date-range picker that defaults to the last 24 hours, validated against Dexcom's 30-day-per-request cap.
 - **Summary of the fetched range** — average, GMI (an estimated A1C), standard deviation, variability and sensor coverage, with the usual clinical goals beside them, and a five-band time-in-range bar.
+- **A target range admins can set for everyone**, 80–180 mg/dL to start with, and a different one at night if wanted. The charts and every percentage follow it.
 - **Glucose timeline chart** with a vertical range admins can set for everyone, target-range shading, low/high/urgent-low thresholds, highs and lows filled in, and trend arrows and rate-of-change on hover.
 - **Average day and statistics** in the same card, for ranges of 3 days or more — every day laid over one 24-hour clock, with the median, shaded bands for how much it varies and a line at the current time, and time in range, average and spread by hour or weekday.
 - **Alerts and logged events** — the alerts the Dexcom app raised, and the insulin and fingersticks logged in it, in a lane under the timeline and in a view of their own: how often each comes and when in the day, or a list. Where there are none it says why, such as a limit that was never reached. Below them, the alert limits set on the device. Which entries Dexcom passes on [depends on the app](DOCUMENTATION.md#31-dexcom-api).
@@ -80,13 +81,13 @@ Without a `DATABASE_URL` the app still boots, but the EGV Data tab stays disable
 ```
 client/src/
   pages/            Home (tabs), NotFound
-  components/       EgvChart, ActivityLane, AverageDayChart, GlucoseStatsTable, ActivityView, GlucoseSummaryCard, AlertSettingsCard, LiveGlucoseCard, SegmentedControl, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
-  lib/              timezone, export, glucose, glucoseStats, dayProfile, activity, alertSettings, whyEmpty, mergeLiveReadings, chartAxis, queryWindow, trpc, utils
+  components/       EgvChart, TargetBand, ActivityLane, AverageDayChart, GlucoseStatsTable, ActivityView, GlucoseSummaryCard, AlertSettingsCard, LiveGlucoseCard, SegmentedControl, TargetControl, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
+  lib/              timezone, export, glucose, targets, glucoseStats, dayProfile, activity, alertSettings, whyEmpty, mergeLiveReadings, chartAxis, queryWindow, trpc, utils
   hooks/            useFinishableChart, useNow, useComposition, useMobile, usePersistFn
 server/
   dexcom.ts         Dexcom service layer: tokens, refresh, API calls
   dexcomShare.ts    Dexcom Share client for live readings
-  settings.ts       Site-wide settings (the chart range), stored in app_settings
+  settings.ts       Site-wide settings (the chart range and the targets), stored in app_settings
   dexcomRoutes.ts   Express OAuth routes (admin only)
   routers.ts        tRPC procedures (auth.*, dexcom.*, settings.*)
   _core/            server entry, sign-in and sessions (session.ts), tRPC setup, Vite middleware

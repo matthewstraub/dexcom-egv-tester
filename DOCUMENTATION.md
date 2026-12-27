@@ -1,7 +1,7 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.22  
-**Last Updated**: December 26, 2026
+**Version**: 2.23  
+**Last Updated**: December 27, 2026
 
 ---
 
@@ -106,7 +106,7 @@ Alerts and events run an hour behind, like the readings, and none of the endpoin
 
 ### 3.2 TiDB Cloud
 
-TiDB Cloud [2] provides a MySQL-compatible serverless database. The application uses it to persist Dexcom OAuth tokens (access token, refresh token, expiration time) so that users do not need to re-authenticate on every visit, and site-wide settings such as the chart range (§4.4). The connection requires TLS/SSL, which is enforced by appending `?ssl={"rejectUnauthorized":true}` to the connection string.
+TiDB Cloud [2] provides a MySQL-compatible serverless database. The application uses it to persist Dexcom OAuth tokens (access token, refresh token, expiration time) so that users do not need to re-authenticate on every visit, and the site-wide settings: the chart range and the target range (§4.4). The connection requires TLS/SSL, which is enforced by appending `?ssl={"rejectUnauthorized":true}` to the connection string.
 
 ### 3.3 Render
 
@@ -185,9 +185,11 @@ Site-wide settings that admins change in the app, one row per setting. Added in 
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `name` | VARCHAR(64), PK | Setting key. Today only `chartRange` |
+| `name` | VARCHAR(64), PK | Setting key: `chartRange` or `glucoseTargets` (§7.3) |
 | `value` | TEXT | The value as JSON, e.g. `{"min":40,"max":350}` |
 | `updatedAt` | TIMESTAMP | Last change (auto-updated) |
+
+`glucoseTargets` holds the target by day and at night, such as `{"day":{"low":80,"high":180},"night":{"low":90,"high":150,"from":22,"to":6,"timeZone":"America/New_York"}}`. The night's hours are whole ones on the clock of `timeZone`, and `night` is `null` when the day's target applies all the time.
 
 Values are validated where they're read (`server/settings.ts`), so a new setting needs no migration. A missing, unreadable or invalid value falls back to its default rather than failing.
 
@@ -225,8 +227,8 @@ The table below maps each significant file to its responsibility in the applicat
 |-----------|---------------|
 | `server/dexcom.ts` | Core Dexcom service layer — OAuth URL generation, token exchange, token refresh, token storage/retrieval, and the API calls for readings, data range, alerts, events and devices. Every request has a 20-second timeout and refuses redirects (§5), and `describeDexcomError()` turns failures into secret-free log lines |
 | `server/dexcomRoutes.ts` | Express routes for the OAuth flow (`/api/dexcom/authorize`, `/api/dexcom/callback`) — admin only, with the `state` nonce check (§5) |
-| `server/routers.ts` | tRPC router definitions — `auth.me` / `auth.logout`, and the `dexcom.*` procedures (`status`, `disconnect`, `dataRange`, `egvs`, `alerts`, `events`, `devices`, `latest`), each declared as viewer or admin; plus `settings.get` (viewer) and `settings.setChartRange` (admin) |
-| `server/settings.ts` | Site-wide settings in `app_settings` (§4.4): `getChartRange()` / `saveChartRange()` and the `chartRangeSchema` validation |
+| `server/routers.ts` | tRPC router definitions — `auth.me` / `auth.logout`, and the `dexcom.*` procedures (`status`, `disconnect`, `dataRange`, `egvs`, `alerts`, `events`, `devices`, `latest`), each declared as viewer or admin; plus `settings.get` (viewer), and `settings.setChartRange` and `settings.setTargets` (admin) |
+| `server/settings.ts` | Site-wide settings in `app_settings` (§4.4): reading and saving the chart range and the targets, and the validation of each (`chartRangeSchema`, `targetsSchema`) |
 | `server/dexcomShare.ts` | Dexcom Share client (§3.4) — sign-in sequence, 60-second cache, sign-in back-off, and the reading parser. `getLatestShareResult()` backs `dexcom.latest` |
 | `server/db.ts` | Lazy Drizzle connection helper (`getDb()`). Returns `null` when `DATABASE_URL` is unset, so local tooling runs without a database |
 | `server/_core/index.ts` | Express server entry point — registers the HSTS header, then the sign-in routes and gate, then tRPC middleware, Dexcom routes, and Vite dev middleware |
@@ -235,13 +237,14 @@ The table below maps each significant file to its responsibility in the applicat
 | `server/_core/trpc.ts` | tRPC setup and the `viewerProcedure` / `adminProcedure` guards |
 | `server/_core/env.ts` | Reads `DEXCOM_CLIENT_ID`, `DEXCOM_CLIENT_SECRET` and the Dexcom Share credentials from the environment (the sign-in variables are read in `session.ts`) |
 | `drizzle/schema.ts` | Database table definitions (`users`, `dexcom_tokens`, `app_settings`) using Drizzle ORM |
-| `shared/const.ts` | Shared constants — Dexcom base URLs, environment types, timezone mode type, and the default chart range and its limits |
+| `shared/const.ts` | Shared constants — Dexcom base URLs, environment types, timezone mode type, and the default chart range and targets with the bounds each must stay within |
 | `shared/dexcomActivity.ts` | The shape of Dexcom's alert, event and device records, as its documentation describes them |
 | `client/src/main.tsx` | tRPC client — sends the calls the page works without outside the request batch (§7.7), and sends the browser to sign-in on a `401` |
 | `client/src/pages/Home.tsx` | Main UI — live card, tabbed interface (Connect, EGV Data, API Info) with the admin-only tabs locked for viewers, environment and timezone toggles, quick ranges and date inputs, the card that switches between the timeline, average day, statistics and alerts, with its loading placeholder (§7.3), export buttons, sign-out |
 | `client/src/components/LiveGlucoseCard.tsx` | Current-reading card above the tabs (§7.7) |
-| `client/src/components/GlucoseSummaryCard.tsx` | Summary of the fetched range — average, GMI, variability, sensor coverage and the time-in-range bar — and its own loading placeholder (§7.3) |
+| `client/src/components/GlucoseSummaryCard.tsx` | Summary of the fetched range — average, GMI, variability, sensor coverage and the time-in-range bar, with day and night on their own when the night has its own target — and its own loading placeholder (§7.3) |
 | `client/src/components/EgvChart.tsx` | Recharts-based glucose timeline chart with target range highlighting, shaded highs and lows, and trend tooltips; live readings are a dashed second series; takes the vertical range as a prop, and the alerts and logged events for the lane under it (§7.3) |
+| `client/src/components/TargetBand.tsx` | The target range behind the timeline and the average day, stepping to the night's where it has its own, and the shapes their shading is clipped to (§7.3) |
 | `client/src/components/ActivityLane.tsx` | The lane of alerts and logged events under the timeline, drawn inside the chart, and the details shown for the mark pointed at (§7.3) |
 | `client/src/components/AverageDayChart.tsx` | Recharts-based average day: the median and two shaded bands over one 24-hour clock, with a line at the current time (§7.3) |
 | `client/src/components/GlucoseStatsTable.tsx` | Time in range, average and spread for each hour of the day or each weekday (§7.3) |
@@ -249,7 +252,8 @@ The table below maps each significant file to its responsibility in the applicat
 | `client/src/components/AlertSettingsCard.tsx` | The alert limits set in the Dexcom app, opening to every setting (§7.3) |
 | `client/src/components/SegmentedControl.tsx` | A row of buttons with one chosen — the view switch, the statistics' "By hour" / "By weekday", and the alerts' "Counts" / "List" |
 | `client/src/lib/mergeLiveReadings.ts` | Splices live readings onto official EGV records, with the consistency guard (§7.7) |
-| `client/src/lib/glucose.ts` | The glucose limits (`GLUCOSE_LIMITS`), the bands with their names and colours, trend arrows and `parseUtc()`, shared by the charts, the summary, the statistics and the live card |
+| `client/src/lib/glucose.ts` | `glucoseBand()`, which puts a reading in its band given the target, the bands' names and colours, the fixed limits for very low and very high (`GLUCOSE_LIMITS`), trend arrows and `parseUtc()`, shared by the charts, the summary, the statistics and the live card |
+| `client/src/lib/targets.ts` | Which target applies when (§7.3): `targetFinder()` for a reading, `targetSpans()` for a range, `targetsOverDay()` for a 24-hour clock, and `targetsProblem()`, which says why one can't be saved |
 | `client/src/lib/glucoseStats.ts` | The summary's numbers: `summarizeGlucose()`, the goals shown beside them, and how they're formatted; `valueStats()` works out any group of readings, for the summary and the statistics alike (§7.3) |
 | `client/src/lib/dayProfile.ts` | Readings grouped by time of day or weekday: `averageDay()` for the chart, `statsByHour()` and `statsByWeekday()` for the table, and the number of days they need (§7.3) |
 | `client/src/lib/activity.ts` | Turns Dexcom's alert and event records into what's shown: `alertMarks()` and `eventMarks()`, the counts, and which marks a pointer is on (§7.3) |
@@ -258,7 +262,8 @@ The table below maps each significant file to its responsibility in the applicat
 | `client/src/components/JsonViewer.tsx` | Syntax-highlighted JSON viewer for raw API responses, with a size cap (§7.6) |
 | `client/src/lib/timezone.ts` | Timezone conversion utilities — UTC/local formatting, including times of day, days and weekday names, and input-to-API date conversion |
 | `client/src/components/ChartRangeControl.tsx` | Admin-only popover for setting the charts' vertical range (§7.3) |
-| `client/src/lib/chartAxis.ts` | The charts' vertical range and ticks, where their shading starts and changes colour, and the timings that draw the timeline's official and live series as one stroke, then the shading |
+| `client/src/components/TargetControl.tsx` | Admin-only popover for setting the target range, by day and at night (§7.3) |
+| `client/src/lib/chartAxis.ts` | The charts' vertical range and ticks, and the timings that draw the timeline's official and live series as one stroke, then the shading |
 | `client/src/lib/queryWindow.ts` | The query windows: the last 24 hours by default, the quick ranges (`RANGE_PRESETS`), and Dexcom's 30-day limit |
 | `client/src/lib/export.ts` | Export utilities — CSV (with a `source` column), JSON, and PNG (SVG-to-Canvas) export of the chart on screen, its text drawn by the canvas (§7.4). `chartHeaderText()` builds the PNG header's text, reading the query window as UTC, and `layOutChartHeader()` fits it to the chart's width |
 | `client/src/hooks/useFinishableChart.ts` | Has a chart finish drawing at once, for the PNG export; used by the timeline and the average day (§7.4) |
@@ -296,16 +301,22 @@ The tests run without a browser and can't cover any of this. After changing thes
 
 | Number | How it's worked out | Goal shown |
 |--------|--------------------|------------|
-| Average | Mean of the readings, coloured like a reading | <154 mg/dL |
+| Average | Mean of the readings, coloured as a reading by day would be | <154 mg/dL |
 | GMI | Glucose Management Indicator, an estimated A1C: `3.31 + 0.02392 × average`. Shown only when the range is at least 14 days; otherwise "N/A" | <7% |
 | Std deviation | Population standard deviation of the readings | — |
 | CV | Coefficient of variation: the standard deviation as a percentage of the average | ≤36% |
 | CGM active | Readings received as a percentage of those expected at one every 5 minutes, with the longest gap. It counts from the start of the range to the newest reading, so time that simply hasn't synced yet isn't treated as missing | ≥70% |
-| Time in range | The share of readings in each of five bands — below 54, 54–79, 80–180, 181–250 and above 250 — and the time per day that comes to | — |
+| Time in range | The share of readings in each of five bands — below 54, from there to the target, in the target, above it up to 250, and above 250 — and the time per day that comes to. When the night has its own target, day and night get a line each as well | — |
 
-The goals are those of the standard AGP report. Time in range is **not** directly comparable with that report or with Dexcom Clarity: it uses this app's own 80–180 mg/dL target, the same as the chart, where the clinical consensus uses 70–180 and Clarity uses the targets set in the account. The average, standard deviation, CV and GMI don't depend on a target, so those should agree with Clarity over the same dates.
+The goals are those of the standard AGP report. Time in range is **not** directly comparable with that report or with Dexcom Clarity: it uses this app's own target (below), the same as the chart, where the clinical consensus uses 70–180 and Clarity uses the targets set in the account. The average, standard deviation, CV and GMI don't depend on a target, so those should agree with Clarity over the same dates.
 
 The summary sits above the chart, except on a phone (under 640px), where it would push the chart a full screen further down, so there the chart comes first.
+
+**Target range**: what counts as in range, 80–180 mg/dL unless an admin has set another, using the target button in the corner of the chart's card. The night can have a target of its own, between two whole hours. Like the vertical range below, it's stored on the server (§4.4) and applies to everyone; a page that's already open picks it up when it's reloaded. The live reading can arrive before the target does, and has no colour until then. It only changes what this app counts as in range, not the alerts in the Dexcom app.
+
+Each reading is judged by the target in force at its own time (`targetFinder` in `client/src/lib/targets.ts`). That decides its colour, the band behind both charts and every percentage, so they can't disagree. The night's hours are saved with the time zone they were set in and stay on its clock, so the numbers are the same wherever the page is opened and whichever clock it shows, and a night when the clocks change is an hour longer or shorter. A target must be within 60–240 mg/dL with at least 20 between its ends, which keeps it clear of the fixed limits for very low (54) and very high (250).
+
+With a target at night, a band no longer has one set of limits, so the summary and the statistics leave them off the bands and give both targets instead.
 
 **Views**: one card shows the fetched range as a **Timeline**, an **Average day**, **Statistics** or **Alerts**, and always opens on the timeline. Switching makes no request: they all come from the records already on the page, live readings included. The average day and the statistics compare days with each other, so a range under 3 days (`PROFILE_MIN_DAYS` in `client/src/lib/dayProfile.ts`) shows a message and a "Load 14 days" button in their place.
 
@@ -313,13 +324,14 @@ The summary sits above the chart, except on a phone (under 640px), where it woul
 
 | Element | Description |
 |---------|-------------|
-| Green shaded area (80–180 mg/dL) | Target glucose range |
-| Amber dashed lines (80, 180) | Low and high thresholds |
+| Green shaded area | The target range |
+| Amber dashed lines | The target's low and high limits |
+| Faint violet columns with a moon | The night, when it has its own target. The green area and its limits step to it and back. Over long ranges on a phone the steps would blur into stripes, so both targets' limits go straight across instead, the night's dotted (`client/src/components/TargetBand.tsx`) |
 | Red dashed line (54) | Urgent low threshold |
-| Amber and red shading | Highs and lows: filled between the line and 180 when above it, and between the line and 80 when below it |
+| Amber and red shading | Highs and lows: filled between the line and the target when above or below it |
 | Teal line | Glucose readings over time |
 | Dashed teal line | Live readings from Dexcom Share, continuing from the last official reading (§7.7) |
-| Reading colours | Tooltip values, the live card and the summary's average share one set of bands (`getGlucoseColor` in `client/src/lib/glucose.ts`): red below 80 mg/dL, low and urgent low alike; green 80–180; amber 181–250; red above 250 |
+| Reading colours | Tooltip values, the live card and the summary's average share one set of bands (`getGlucoseColor` in `client/src/lib/glucose.ts`): red below the target, low and urgent low alike; green in it; amber above it, up to 250 mg/dL; red above 250 |
 | Hover tooltip | Shows exact value, time, trend arrow, and rate of change, with any alert or logged event around that time. Live readings are labelled "Live · Dexcom Share" and have no rate of change |
 | Lane under the plot | Alerts and logged events, on the same time axis (below) |
 
@@ -334,7 +346,7 @@ The summary sits above the chart, except on a phone (under 640px), where it woul
 
 Pointing at a mark, or touching it, shows what it was, the reading at the time, how long it lasted, how soon it was acknowledged, and what else happened within half an hour. The lane stops at the last official reading, since alerts are an hour behind too. Where a row has too many icons to keep each near its time, they become plain ticks. The lane is drawn inside the chart's SVG, so it lines up at any width and is in the PNG (§7.4).
 
-**Empty rows**: a row with nothing in it says why. Otherwise an empty High row looks like a fault, since the chart shades highs from 180 and the alert may be set well above that. `whyEmpty` in `client/src/lib/whyEmpty.ts` works it out from the alert settings and the readings in the range. For high alerts set at 250, say:
+**Empty rows**: a row with nothing in it says why. Otherwise an empty High row looks like a fault, since the chart shades everything above the target and the alert may be set well above that. `whyEmpty` in `client/src/lib/whyEmpty.ts` works it out from the alert settings and the readings in the range. For high alerts set at 250, say:
 
 | The row says | When |
 |--------------|------|
@@ -362,7 +374,7 @@ These are extras, and the page never depends on them. They are fetched outside t
 
 **Draw-in**: the timeline animates in left to right as one stroke. The solid official line takes its share of the 1.5 seconds, and the dashed live tail starts where it ends (`drawTimings` in `client/src/lib/chartAxis.ts`). Left to Recharts' defaults, each series would animate along its own path at once, so the short live tail at the right edge appeared before the rest. The shading then sweeps in over another half second. That happens once: when a new live reading arrives later, the shading follows the line straight away. Exporting a PNG finishes the drawing at once (§7.4).
 
-**Shading**: on the timeline, each side is an area between the line and its threshold, filled by a gradient with a hard stop at the threshold (`excursionGradientOffset` in `client/src/lib/chartAxis.ts`). The fill therefore follows the line's own curve and ends exactly at 80 or 180. The limits come from `GLUCOSE_LIMITS`, which also sets the threshold lines, the reading colours and the time-in-range bands, so they can't drift apart.
+**Shading**: each fill is drawn once per colour and clipped to one of three shapes that `TargetBand` makes: everything above the target, the target itself, and everything below it. The colour therefore changes exactly at the limits, steps included. On the timeline, the areas for highs and lows run from the line to the far edge of the plot, so what's left after clipping follows the line's own curve.
 
 The timeline's X-axis uses **smart axis labels** that adapt to the date range being displayed. When the data spans a single day or less, only times are shown (e.g., "02:30 PM"). When the data spans multiple days, the axis switches to a date+time format (e.g., "01/15 14:30") with slightly angled labels to prevent overlap.
 
@@ -373,15 +385,15 @@ The timeline's X-axis uses **smart axis labels** that adapt to the date range be
 | Near-white line | The median: half the readings around that time are higher, half lower |
 | Stronger band | The middle half of the readings (25th to 75th percentile) |
 | Fainter band | 9 in 10 readings (5th to 95th percentile), so highs and lows that only happen on some days still show |
-| Band colours | Teal from 80 to 180 mg/dL, amber above and red below, changing exactly at the limits (`bandGradientOffset` in `client/src/lib/chartAxis.ts`) |
+| Band colours | Teal in the target, amber above and red below, changing exactly at the limits, which step to the night's target as on the timeline |
 | Dashed pale line, labelled "Now" | The current time of day on the clock being shown, to find what's usual around now. It moves by itself, checking the time every 30 seconds (`useNow` in `client/src/hooks/useNow.ts`) |
 | Hover tooltip | The median, both bands and the number of readings around that time |
 
 Times of day with no readings stay blank. When the range is under 14 days (`PROFILE_STEADY_DAYS`), a note says that a longer one gives a steadier picture; 14 days is what the clinical consensus asks for in this kind of report. Recharts 2 doesn't see chart parts inside a React fragment under React 19 and silently draws nothing, so each band and line has to sit directly inside the chart.
 
-**Statistics**: a row for each hour of the day, or each weekday from Sunday, with a time-in-range bar, the share of readings in range, low and high, the average, standard deviation, lowest and highest reading, and the number of readings (`statsByHour` and `statsByWeekday`). The last row covers the whole range and matches the summary, since both use `valueStats` in `client/src/lib/glucoseStats.ts`. Low and high appear from 640px and the last four columns from 768px, so the table fits a phone without scrolling sideways. In range is 80–180 mg/dL here too, so the percentages aren't comparable with Clarity's.
+**Statistics**: a row for each hour of the day, or each weekday from Sunday, with a time-in-range bar, the share of readings in range, low and high, the average, standard deviation, lowest and highest reading, and the number of readings (`statsByHour` and `statsByWeekday`). The last row covers the whole range and matches the summary, since both use `valueStats` in `client/src/lib/glucoseStats.ts`. Low and high appear from 640px and the last four columns from 768px, so the table fits a phone without scrolling sideways. In range is this app's own target here too, so the percentages aren't comparable with Clarity's. A moon marks the hours with the night's target.
 
-**Loading state**: while a query is in flight, the summary and the selected view are each replaced by a placeholder of the same height, in the same order. The summary's keeps its tiles, bar and legend. The view's card keeps its header, so the view can be changed during the wait, above a block the size of the chart, its lane included, or of the table or list (`STATS_TABLE_HEIGHT`, `ACTIVITY_VIEW_HEIGHT`), and a status line naming the range being fetched ("Fetching 28 days of EGV data..."). It also reserves the lines below each view (`BELOW_VIEW` in `client/src/pages/Home.tsx`), whose legends and notes wrap to more rows on smaller screens. Reserving the space keeps the page from jumping when the real content arrives; change a legend, and check those heights still match.
+**Loading state**: while a query is in flight, the summary and the selected view are each replaced by a placeholder of the same height, in the same order. The summary's keeps its tiles, bar, legend and any lines for day and night. The view's card keeps its header, so the view can be changed during the wait, above a block the size of the chart, its lane included, or of the table or list (`STATS_TABLE_HEIGHT`, `ACTIVITY_VIEW_HEIGHT`), and a status line naming the range being fetched ("Fetching 28 days of EGV data..."). It also reserves the lines below each view (`BELOW_VIEW` in `client/src/pages/Home.tsx`), whose legends and notes wrap to more rows on smaller screens; the statistics' placeholder holds its own legend, hidden, so it always matches. Reserving the space keeps the page from jumping when the real content arrives; change a legend, and check those heights still match.
 
 The placeholders' animations are deliberately restricted to `opacity` and `transform` — `animate-pulse` on the placeholders, `animate-spin` on the status icon. This is a constraint, not a style choice. A wide query spends a substantial part of its wait with the main thread blocked (on a 28-day fetch, around 8,000 records, the longest single block measured was ~1.8s), and only compositor-driven properties keep animating through that. An indicator driven by JavaScript, or one animating a property that triggers layout or paint, would freeze during precisely the stretch where feedback matters most. Anything replacing these placeholders should preserve that restriction.
 
@@ -455,7 +467,7 @@ The site's address isn't secret and its data is real, so the whole application s
 | **Admin** | `ADMIN_PASSWORD` | Everything, including Connect and API Info | 30 days |
 
 - **One sign-in page, one password box** (`/login`). Whichever password matches decides the role, and both comparisons always run, in constant time. The page is self-contained HTML with no scripts, served with `noindex` and `no-store` headers.
-- **Admin tabs** show a viewer an "Admin only" card, with a password box that upgrades the session in place. The server enforces the same split independently of the UI: `dexcom.disconnect` and `settings.setChartRange` are `adminProcedure`s (`server/_core/trpc.ts`), and both OAuth routes check for admin too, so a viewer can neither change nor take over the Dexcom connection.
+- **Admin tabs** show a viewer an "Admin only" card, with a password box that upgrades the session in place. The server enforces the same split independently of the UI: `dexcom.disconnect`, `settings.setChartRange` and `settings.setTargets` are `adminProcedure`s (`server/_core/trpc.ts`), and both OAuth routes check for admin too, so a viewer can neither change nor take over the Dexcom connection.
 - **Sessions** are a signed cookie, `app_session_id`, holding the role and issue time with an HMAC-SHA256 under `SESSION_SECRET`. It is HttpOnly, `SameSite=Lax`, and Secure over HTTPS. The key is random rather than derived from a password, so a cookie reveals nothing about either password. Changing `SESSION_SECRET` signs everyone out; removing `ADMIN_PASSWORD` turns admin sessions into viewer sessions.
 - **Rate limits**: after 10 failed sign-ins from one address within 15 minutes, further attempts from it are refused until the window passes. Behind Render's proxy the address comes from `X-Forwarded-For`, and a client can add its own entries to that header, so there is also an overall cap: 30 failed sign-ins from anywhere within 15 minutes pause all new sign-ins for the rest of that window. That bounds guessing however the header is forged, and existing sessions are unaffected. Both counts are held in memory.
 - **Signed-out requests**: pages redirect to `/login?next=…`, where `next` must be a same-site path, so the redirect can't be used to send someone elsewhere. API calls get a `401`, and the client sends the browser to sign-in when it sees one.
@@ -586,35 +598,37 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 267 tests across 23 files:
+There are 299 tests across 25 files:
 
 | File | Tests | Covers |
 |------|-------|--------|
 | `server/securityHeaders.test.ts` | 3 | HSTS on HTTPS requests, including HTTPS a proxy terminated, and never on plain HTTP |
-| `server/settings.test.ts` | 17 | Chart-range validation, reading with fallbacks (nothing saved, unreadable or invalid value, unreadable table, no database), saving, and the viewer/admin split on the procedures |
+| `server/settings.test.ts` | 33 | The chart range and the targets: validation, reading with fallbacks (nothing saved, unreadable or invalid value, unreadable table, no database), saving each in its own row, and the viewer/admin split on the procedures. Also that the target control and the server agree on what can be saved |
 | `server/session.test.ts` | 31 | Auth-state resolution (fail-closed in production, open in development), passwords to roles, session tokens (signing, tampering, expiry), `next` validation, the per-address and overall sign-in limits, and the gate and sign-in handlers |
 | `server/dexcomShare.test.ts` | 25 | The Share sign-in sequence and its exact request bodies, session expiry, the sign-in back-off, caching and request coalescing, timestamp and trend parsing, and `dexcom.latest` |
 | `client/src/lib/mergeLiveReadings.test.ts` | 18 | Windowing, de-duplication at the seam, ordering, the consistency guard, open-ended windows, and Sandbox exclusion |
 | `server/dexcom.routers.test.ts` | 15 | Role checks on the `dexcom` procedures, their behaviour and date-range validation, and `auth.me` |
 | `server/redirects.test.ts` | 8 | No request to Dexcom or Share follows a redirect: the real axios runs between two servers on this machine, and the second must hear nothing |
 | `server/dexcom.test.ts` | 16 | Every Dexcom request has a timeout, failed token requests are logged as one line without the client secret or tokens, calls made together share one token refresh, and alerts, events and devices are handed on as they came |
-| `client/src/lib/glucose.test.ts` | 6 | The colour bands (every low red) and `parseUtc` |
-| `client/src/lib/chartHeader.test.ts` | 7 | The PNG header's text, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset, and its layout: the same as ever on a wide chart, stacked on a phone, and nothing overlapping, cut off or missing at any width |
+| `client/src/lib/targets.test.ts` | 11 | Which target applies: switching on the hour, nights on either side of midnight, the time zone they were set in, clock changes, and a range split into day and night |
+| `client/src/lib/glucose.test.ts` | 8 | The colour bands (every low red), for the usual target and another, each band's limits in words, and `parseUtc` |
+| `client/src/lib/chartHeader.test.ts` | 8 | The PNG header's text, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset, and its layout: the same as ever on a wide chart, stacked on a phone, nothing overlapping, cut off or missing at any width, and the average coloured by the target |
 | `client/src/lib/glucoseStats.test.ts` | 15 | The summary's numbers: bands, mean, SD, CV, the 14-day rule for GMI, sensor coverage and gaps, and their formatting |
 | `client/src/lib/dayProfile.test.ts` | 16 | Percentiles, the time of day on the clock being shown, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
 | `client/src/lib/activity.test.ts` | 18 | Alerts pieced together from Dexcom's records, logged events with their edited and deleted versions, answers that can't be read, the counts, which mark a pointer is on, and keeping icons apart |
 | `client/src/lib/alertSettings.test.ts` | 4 | The alert settings in words, the schedules in force, and which devices count as in use |
 | `client/src/lib/whyEmpty.test.ts` | 14 | What an empty row says: alerts that are off, limits that weren't reached, alerts that wait or haven't come through yet, and only that there were none when the settings or readings leave room for doubt |
-| `client/src/lib/chartAxis.test.ts` | 18 | Vertical range widening, tick steps, where the shading starts, where a band changes colour, and the draw timings that start the live tail where the official line ends and the shading after both |
+| `client/src/lib/chartAxis.test.ts` | 10 | Vertical range widening, tick steps, and the draw timings that start the live tail where the official line ends and the shading after both |
 | `client/src/lib/queryWindow.test.ts` | 5 | The default 24-hour window and its rounding to the minute, the quick ranges staying within Dexcom's 30 days, and Sandbox windows ending at the newest reading |
 | `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, its touch marks and "Now" line being left out, and the image growing to fit its header |
 | `client/src/components/finishedChart.test.ts` | 8 | On the timeline and the average day: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out. The timeline's lane keeps to the chart's own time axis, and its empty rows say why |
+| `client/src/components/nightTarget.test.ts` | 10 | A target at night: the band steps on the hour on both charts, stays inside the plot and doesn't crowd a phone, every fill is clipped to it, a reading's colour goes by the target at its time in the tooltips and on the live card, the summary gets its day and night lines, and the table marks the night's hours |
 | `client/src/components/ActivityView.test.ts` | 2 | The counts say why an alert has none in place of its numbers, and don't explain what couldn't be loaded |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 | `server/docs.test.ts` | 5 | Every file named in this document, the README and `DEPLOY.md` exists, the README's project layout is complete, and this table has every test file and adds up |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **265 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **297 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 

@@ -1,7 +1,4 @@
-/**
- * Layout helpers for the EGV chart: its vertical range and tick labels, the
- * shading of excursions, and how its series animate in.
- */
+/** Layout helpers for the charts: their vertical range and tick labels, and how the timeline's series animate in. */
 
 export interface ChartRange {
   min: number;
@@ -29,36 +26,6 @@ export function yAxisTicks(lo: number, hi: number): number[] {
   const ticks: number[] = [];
   for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) ticks.push(t);
   return ticks;
-}
-
-/**
- * Where an excursion area's fill should switch on or off, as a fraction of the
- * area's height from its top (0) to its bottom (1).
- *
- * The area runs between the line and the threshold, so its box spans from the
- * higher of the top reading and the threshold down to the lower of the bottom
- * reading and the threshold. A gradient with a hard stop at this offset fills
- * exactly the part beyond the threshold, following the line's own curve.
- */
-export function excursionGradientOffset(values: number[], threshold: number): number {
-  let top = threshold;
-  let bottom = threshold;
-  for (const v of values) {
-    if (v > top) top = v;
-    if (v < bottom) bottom = v;
-  }
-  return top === bottom ? 0 : (top - threshold) / (top - bottom);
-}
-
-/**
- * Where a filled band should change colour at a limit, as a fraction of the
- * band's height from its top (0) to its bottom (1). Like the excursion fill,
- * but the band floats: it needn't touch the limit, so a limit above or below
- * the whole band lands on its edge.
- */
-export function bandGradientOffset(top: number, bottom: number, limit: number): number {
-  if (top === bottom) return top > limit ? 1 : 0;
-  return Math.min(1, Math.max(0, (top - limit) / (top - bottom)));
 }
 
 /** How long the chart takes to draw in, end to end. */

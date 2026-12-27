@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { TARGETS_DEFAULT } from "../../../shared/const";
 import { averageDay, quantile, statsByHour, statsByWeekday, wallClock } from "./dayProfile";
 import { summarizeGlucose, usableReadings, valueStats } from "./glucoseStats";
 import { formatHour, formatTimeOfDay, formatWeekday } from "./timezone";
@@ -98,8 +99,8 @@ describe("statsByHour and statsByWeekday", () => {
   it("splits every reading into exactly one group", () => {
     const total = usableReadings(records).length;
     for (const timezone of ["utc", "local"] as const) {
-      const hours = statsByHour(records, timezone);
-      const weekdays = statsByWeekday(records, timezone);
+      const hours = statsByHour(records, timezone, TARGETS_DEFAULT);
+      const weekdays = statsByWeekday(records, timezone, TARGETS_DEFAULT);
       expect(hours).toHaveLength(24);
       expect(weekdays).toHaveLength(7);
       expect(hours.reduce((sum, s) => sum + (s?.count ?? 0), 0)).toBe(total);
@@ -110,8 +111,8 @@ describe("statsByHour and statsByWeekday", () => {
   it("adds back up to the summary card's numbers", () => {
     const summary = summarizeGlucose(records, {
       start: new Date(START).toISOString(), end: new Date(START + 14 * DAY).toISOString(),
-    })!;
-    for (const groups of [statsByHour(records, "local"), statsByWeekday(records, "local")]) {
+    }, TARGETS_DEFAULT)!;
+    for (const groups of [statsByHour(records, "local", TARGETS_DEFAULT), statsByWeekday(records, "local", TARGETS_DEFAULT)]) {
       const rows = groups.filter((s) => s !== null);
       const weighted = (pick: (s: (typeof rows)[number]) => number) =>
         rows.reduce((sum, s) => sum + pick(s) * s.count, 0) / summary.count;
@@ -125,24 +126,24 @@ describe("statsByHour and statsByWeekday", () => {
   it("starts weekdays on Sunday, on the clock being shown", () => {
     // 03:00 UTC on Monday is still Sunday evening in New York.
     const one = [at(START + DAY + 3 * HOUR, 150)];
-    expect(statsByWeekday(one, "utc").findIndex((s) => s !== null)).toBe(1);
-    expect(statsByWeekday(one, "local").findIndex((s) => s !== null)).toBe(0);
-    expect(statsByHour(one, "local").findIndex((s) => s !== null)).toBe(22);
+    expect(statsByWeekday(one, "utc", TARGETS_DEFAULT).findIndex((s) => s !== null)).toBe(1);
+    expect(statsByWeekday(one, "local", TARGETS_DEFAULT).findIndex((s) => s !== null)).toBe(0);
+    expect(statsByHour(one, "local", TARGETS_DEFAULT).findIndex((s) => s !== null)).toBe(22);
   });
 
   it("copes with the clocks changing", () => {
     // 1 November 2026: New York repeats 1 AM. 8 March 2026: it skips 2 AM.
-    const fallBack = statsByHour(readings(1, () => 100, Date.UTC(2026, 10, 1, 4)), "local");
+    const fallBack = statsByHour(readings(1, () => 100, Date.UTC(2026, 10, 1, 4)), "local", TARGETS_DEFAULT);
     expect(fallBack[1]!.count).toBe(24);
-    const springForward = statsByHour(readings(1, () => 100, Date.UTC(2026, 2, 8, 5)), "local");
+    const springForward = statsByHour(readings(1, () => 100, Date.UTC(2026, 2, 8, 5)), "local", TARGETS_DEFAULT);
     expect(springForward[2]).toBeNull();
   });
 
   it("skips readings with no value, and gives null for an empty group", () => {
-    const hours = statsByHour([at(START, null), at(START + 5 * 60_000, 110)], "utc");
-    expect(hours[0]).toEqual(valueStats([110]));
+    const hours = statsByHour([at(START, null), at(START + 5 * 60_000, 110)], "utc", TARGETS_DEFAULT);
+    expect(hours[0]).toEqual(valueStats([{ time: START, value: 110 }], TARGETS_DEFAULT));
     expect(hours[1]).toBeNull();
-    expect(statsByWeekday([], "utc")).toEqual(Array(7).fill(null));
+    expect(statsByWeekday([], "utc", TARGETS_DEFAULT)).toEqual(Array(7).fill(null));
   });
 });
 
