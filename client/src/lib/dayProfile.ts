@@ -1,5 +1,5 @@
-import type { TimezoneMode } from "../../../shared/const";
-import { usableReadings, valueStats, type GlucoseRecord, type ValueStats } from "./glucoseStats";
+import type { GlucoseTargets, TimezoneMode } from "../../../shared/const";
+import { usableReadings, valueStats, type GlucoseRecord, type Reading, type ValueStats } from "./glucoseStats";
 
 /**
  * Readings grouped by time of day or by weekday, for the average-day chart and
@@ -80,20 +80,21 @@ export function averageDay(records: ReadonlyArray<GlucoseRecord>, timezone: Time
 
 function statsBy(
   records: ReadonlyArray<GlucoseRecord>,
+  targets: GlucoseTargets,
   groups: number,
   groupOf: (time: number) => number
 ): Array<ValueStats | null> {
-  const values: number[][] = Array.from({ length: groups }, () => []);
-  for (const r of usableReadings(records)) values[groupOf(r.time)]!.push(r.value);
-  return values.map((v) => valueStats(v));
+  const readings: Reading[][] = Array.from({ length: groups }, () => []);
+  for (const r of usableReadings(records)) readings[groupOf(r.time)]!.push(r);
+  return readings.map((group) => valueStats(group, targets));
 }
 
 /** Statistics for each hour of the day, from midnight; null for an hour with no readings. */
-export function statsByHour(records: ReadonlyArray<GlucoseRecord>, timezone: TimezoneMode): Array<ValueStats | null> {
-  return statsBy(records, 24, (time) => Math.floor(wallClock(time, timezone).minute / 60));
+export function statsByHour(records: ReadonlyArray<GlucoseRecord>, timezone: TimezoneMode, targets: GlucoseTargets): Array<ValueStats | null> {
+  return statsBy(records, targets, 24, (time) => Math.floor(wallClock(time, timezone).minute / 60));
 }
 
 /** Statistics for each weekday, from Sunday; null for a weekday with no readings. */
-export function statsByWeekday(records: ReadonlyArray<GlucoseRecord>, timezone: TimezoneMode): Array<ValueStats | null> {
-  return statsBy(records, 7, (time) => wallClock(time, timezone).weekday);
+export function statsByWeekday(records: ReadonlyArray<GlucoseRecord>, timezone: TimezoneMode, targets: GlucoseTargets): Array<ValueStats | null> {
+  return statsBy(records, targets, 7, (time) => wallClock(time, timezone).weekday);
 }

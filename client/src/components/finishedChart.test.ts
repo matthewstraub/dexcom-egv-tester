@@ -2,6 +2,7 @@ import { cloneElement, createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Activity, Mark } from "@/lib/activity";
+import { TARGETS_DEFAULT } from "../../../shared/const";
 import { TOUCH_MARKS } from "@/lib/export";
 import { whyEmpty } from "@/lib/whyEmpty";
 
@@ -46,7 +47,7 @@ const records = Array.from({ length: 384 }, (_, i) => {
     transmitterGeneration: "g7", source: i < 372 ? ("official" as const) : ("share" as const),
   };
 });
-const props = { records, timezone: "utc", yRange: { min: 40, max: 350 } } as const;
+const props = { records, timezone: "utc", targets: TARGETS_DEFAULT, yRange: { min: 40, max: 350 } } as const;
 const timeline = createElement(EgvChart, props);
 const averageDay = createElement(AverageDayChart, { ...props, days: 4 });
 
@@ -72,7 +73,7 @@ describe("a chart that has been told to finish, as the PNG export does", () => {
   });
 
   it("shows the whole average day, with the limits still dashed", () => {
-    expect(draw(averageDay, true)).toEqual({ clippedAreas: 2, lines: ["0px 0px"], limits: ["4 4"] });
+    expect(draw(averageDay, true)).toEqual({ clippedAreas: 6, lines: ["0px 0px"], limits: ["4 4"] });
     expect(draw(averageDay, false)).toEqual({ clippedAreas: 0, lines: ["solid"], limits: ["4 4"] });
   });
 });

@@ -1,4 +1,6 @@
+import type { GlucoseTargets } from "../../../shared/const";
 import { glucoseBand, parseUtc, type GlucoseBand } from "./glucose";
+import { targetFinder } from "./targets";
 
 /**
  * Summary statistics for a range of readings, as Dexcom Clarity and the
@@ -33,7 +35,7 @@ export interface ValueStats {
   sd: number;
   min: number;
   max: number;
-  /** Share of readings in each band, 0–1. */
+  /** Share of readings in each band, 0–1, each judged by the target in force at its time. */
   bands: Record<GlucoseBand, number>;
 }
 
@@ -52,6 +54,14 @@ export interface GlucoseSummary extends ValueStats {
   longestGapMs: number;
   /** The window's length. */
   windowMs: number;
+  /** The readings from each target's hours on their own, when the night has its own. Null inside for one without any. */
+  dayAndNight: { day: ValueStats | null; night: ValueStats | null } | null;
+}
+
+/** A reading with both a time and a value. */
+export interface Reading {
+  time: number;
+  value: number;
 }
 
 /** GMI (%) from mean glucose in mg/dL (Bergenstal et al., 2018). */
@@ -60,8 +70,8 @@ export function gmiFromMean(mean: number): number {
 }
 
 /** The readings that have both a time and a value. */
-export function usableReadings(records: ReadonlyArray<GlucoseRecord>): Array<{ time: number; value: number }> {
-  const readings: Array<{ time: number; value: number }> = [];
+export function usableReadings(records: ReadonlyArray<GlucoseRecord>): Reading[] {
+  const readings: Reading[] = [];
   for (const { systemTime, value } of records) {
     const time = parseUtc(systemTime);
     if (typeof value === "number" && Number.isFinite(value) && Number.isFinite(time)) readings.push({ time, value });
@@ -70,23 +80,24 @@ export function usableReadings(records: ReadonlyArray<GlucoseRecord>): Array<{ t
 }
 
 /** Statistics for a group of readings; null when there are none. */
-export function valueStats(values: readonly number[]): ValueStats | null {
-  const n = values.length;
+export function valueStats(readings: ReadonlyArray<Reading>, targets: GlucoseTargets): ValueStats | null {
+  const n = readings.length;
   if (n === 0) return null;
+  const targetAt = targetFinder(targets);
 
   let sum = 0;
   let min = Infinity;
   let max = -Infinity;
   const counts: Record<GlucoseBand, number> = { veryLow: 0, low: 0, inRange: 0, high: 0, veryHigh: 0 };
-  for (const v of values) {
+  for (const { time, value: v } of readings) {
     sum += v;
     if (v < min) min = v;
     if (v > max) max = v;
-    counts[glucoseBand(v)]++;
+    counts[glucoseBand(v, targetAt(time))]++;
   }
   const mean = sum / n;
   let squares = 0;
-  for (const v of values) squares += (v - mean) ** 2;
+  for (const { value } of readings) squares += (value - mean) ** 2;
   const bands = Object.fromEntries(
     Object.entries(counts).map(([band, c]) => [band, c / n])
   ) as Record<GlucoseBand, number>;
@@ -96,10 +107,11 @@ export function valueStats(values: readonly number[]): ValueStats | null {
 
 export function summarizeGlucose(
   records: ReadonlyArray<GlucoseRecord>,
-  window: { start: string; end: string }
+  window: { start: string; end: string },
+  targets: GlucoseTargets
 ): GlucoseSummary | null {
   const readings = usableReadings(records);
-  const stats = valueStats(readings.map((r) => r.value));
+  const stats = valueStats(readings, targets);
   if (!stats) return null;
   const { count: n, mean, sd } = stats;
   const times = readings.map((r) => r.time);
@@ -129,6 +141,10 @@ export function summarizeGlucose(
     activePct,
     longestGapMs,
     windowMs,
+    dayAndNight: targets.night && {
+      day: valueStats(readings.filter((r) => !targetFinder(targets)(r.time).isNight), targets),
+      night: valueStats(readings.filter((r) => targetFinder(targets)(r.time).isNight), targets),
+    },
   };
 }
 

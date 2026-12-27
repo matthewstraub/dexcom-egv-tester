@@ -12,6 +12,7 @@ const meta: ChartExportMeta = {
   endDate: "2026-10-14T00:41:00",
   timezone: "utc",
   avgGlucose: 132.4,
+  target: { low: 80, high: 180 },
   recordCount: 288,
   liveCount: 12,
   env: "production",
@@ -60,6 +61,13 @@ describe("layOutChartHeader", () => {
       ["Range: 14.0 days  ·  4,019 records (13 live)  ·  Production", 24, 68, "12"],
     ]);
     expect([scale, height]).toEqual([1, 80]);
+  });
+
+  it("colours the average by the target it's given", () => {
+    const fill = (avgGlucose: number) => layOutChartHeader({ ...twoWeeks, avgGlucose, target: { low: 90, high: 150 } }, 900, measure).pieces[1]!.fill;
+    const [below, within, above] = [85, 120, 160].map(fill);
+    expect(new Set([below, within, above]).size).toBe(3);
+    expect([fill(90), fill(150)]).toEqual([within, within]);
   });
 
   it("puts the average under the title on a phone, and breaks the other lines between facts", () => {

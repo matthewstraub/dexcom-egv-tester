@@ -8,10 +8,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { trpc } from "@/lib/trpc";
 import { EgvChart } from "@/components/EgvChart";
 import { AverageDayChart } from "@/components/AverageDayChart";
-import { GlucoseStatsTable, STATS_TABLE_HEIGHT, type StatsGrouping } from "@/components/GlucoseStatsTable";
+import { GlucoseStatsTable, STATS_TABLE_HEIGHT, StatsLegend, type StatsGrouping } from "@/components/GlucoseStatsTable";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { LiveGlucoseCard } from "@/components/LiveGlucoseCard";
 import { ChartRangeControl } from "@/components/ChartRangeControl";
+import { TargetControl } from "@/components/TargetControl";
 import { GlucoseSummaryCard } from "@/components/GlucoseSummaryCard";
 import { LANE_PX } from "@/components/ActivityLane";
 import { ACTIVITY_VIEW_HEIGHT, ActivityView, type ActivityLayout } from "@/components/ActivityView";
@@ -19,7 +20,7 @@ import { AlertSettingsCard } from "@/components/AlertSettingsCard";
 import { alertMarks, eventMarks, glucoseLookup, readRecords } from "@/lib/activity";
 import { deviceSettings } from "@/lib/alertSettings";
 import { whyEmpty } from "@/lib/whyEmpty";
-import { GLUCOSE_LIMITS, parseUtc } from "@/lib/glucose";
+import { parseUtc } from "@/lib/glucose";
 import { summarizeGlucose } from "@/lib/glucoseStats";
 import { PROFILE_MIN_DAYS } from "@/lib/dayProfile";
 import { mergeLiveReadings } from "@/lib/mergeLiveReadings";
@@ -38,8 +39,8 @@ import { exportCsv, exportJson, exportChartPng, type ChartExportMeta } from "@/l
 import type { ChartHandle } from "@/hooks/useFinishableChart";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { DexcomEnv, TimezoneMode } from "../../../shared/const";
-import { CHART_RANGE_DEFAULT, DEXCOM_BASE_URLS } from "../../../shared/const";
+import type { DexcomEnv, GlucoseTargets, TimezoneMode } from "../../../shared/const";
+import { CHART_RANGE_DEFAULT, DEXCOM_BASE_URLS, TARGETS_DEFAULT } from "../../../shared/const";
 
 const TREND_MAP: Record<string, { arrow: string; range: string }> = {
   doubleUp: { arrow: "\u2B06\u2B06", range: "(+3 to +8)" },
@@ -74,11 +75,10 @@ const STATS_GROUPINGS: ReadonlyArray<{ value: StatsGrouping; label: string }> = 
   { value: "weekday", label: "By weekday" },
 ];
 
-/** Height of the lines below each view: its legend, which wraps to more rows on smaller screens, and the average day's note. */
-const BELOW_VIEW: Record<DataView, string> = {
+/** Height of the lines below each view: its legend, which wraps to more rows on smaller screens, and the average day's note. The statistics' placeholder holds its real legend instead. */
+const BELOW_VIEW: Record<Exclude<DataView, "stats">, string> = {
   timeline: "min-h-15 sm:min-h-9.5 lg:min-h-0",
   average: "min-h-24.5 sm:min-h-15.25 lg:min-h-9.75",
-  stats: "min-h-15 sm:min-h-9.5 md:min-h-0",
   alerts: "min-h-16 sm:min-h-8 lg:min-h-4",
 };
 
@@ -93,20 +93,23 @@ const BELOW_VIEW: Record<DataView, string> = {
  * main-thread work of rendering several thousand points, which is precisely
  * the stretch a JS-driven indicator would freeze for.
  */
-function DataViewSkeleton({ view, statsBy, days }: { view: DataView; statsBy: StatsGrouping; days: number | null }) {
+function DataViewSkeleton({ view, statsBy, days, targets }: { view: DataView; statsBy: StatsGrouping; days: number | null; targets: GlucoseTargets }) {
   const label = days === null ? null : days >= 1 ? String(Math.round(days)) : days.toFixed(1);
   const height = { timeline: 320 + LANE_PX, average: 320, stats: STATS_TABLE_HEIGHT[statsBy], alerts: ACTIVITY_VIEW_HEIGHT }[view];
   return (
     <>
       <Skeleton className="w-full rounded-md" style={{ height }} />
-      <div className={"flex flex-wrap content-start items-center gap-x-2 gap-y-1 mt-4 text-xs font-mono text-muted-foreground " + BELOW_VIEW[view]}>
-        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-        <span>
-          Fetching{label ? <> <span className="text-foreground">{label} days</span> of</> : null} EGV data{"\u2026"}
-        </span>
-        {days !== null && days > 7 && (
-          <span className="text-[10px]">(large ranges can take a few seconds)</span>
-        )}
+      <div className="grid *:col-start-1 *:row-start-1">
+        <div className={"flex flex-wrap content-start items-center gap-x-2 gap-y-1 mt-4 text-xs font-mono text-muted-foreground " + (view === "stats" ? "" : BELOW_VIEW[view])}>
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+          <span>
+            Fetching{label ? <> <span className="text-foreground">{label} days</span> of</> : null} EGV data{"\u2026"}
+          </span>
+          {days !== null && days > 7 && (
+            <span className="text-[10px]">(large ranges can take a few seconds)</span>
+          )}
+        </div>
+        {view === "stats" && <StatsLegend targets={targets} className="invisible" />}
       </div>
     </>
   );
@@ -363,6 +366,7 @@ export default function Home() {
   // Site-wide display settings; the chart falls back to the default range.
   const settings = trpc.settings.get.useQuery(undefined, { refetchOnWindowFocus: false, staleTime: 5 * 60_000 });
   const chartRange = settings.data?.chartRange ?? CHART_RANGE_DEFAULT;
+  const targets = settings.data?.targets ?? TARGETS_DEFAULT;
 
   const disconnectMutation = trpc.dexcom.disconnect.useMutation({
     onSuccess: () => { toast.success(`Disconnected from Dexcom (${dexcomEnv})`); dexcomStatus.refetch(); },
@@ -532,6 +536,7 @@ export default function Home() {
       endDate: apiEndDate,
       timezone,
       avgGlucose,
+      target: targets.day,
       recordCount,
       liveCount,
       env: dexcomEnv,
@@ -563,8 +568,8 @@ export default function Home() {
   // Memoized: the summary card and the PNG header both read it, and it
   // includes live readings, so it updates as they arrive.
   const summary = useMemo(
-    () => (egvRecords?.length ? summarizeGlucose(egvRecords, { start: apiStartDate, end: apiEndDate }) : null),
-    [egvRecords, apiStartDate, apiEndDate]
+    () => (egvRecords?.length ? summarizeGlucose(egvRecords, { start: apiStartDate, end: apiEndDate }, targets) : null),
+    [egvRecords, apiStartDate, apiEndDate, targets]
   );
   const avgGlucose = summary?.mean ?? null;
   // Memoized, so the chart's lane is only redrawn when something in it changes.
@@ -628,7 +633,7 @@ export default function Home() {
 
       <main className="container py-6">
         {dexcomEnv === "production" && (
-          <LiveGlucoseCard className="mb-6" data={latest.data} isLoading={latest.isLoading} timezone={timezone} />
+          <LiveGlucoseCard className="mb-6" data={latest.data} isLoading={latest.isLoading} timezone={timezone} targets={settings.isPending ? null : targets} />
         )}
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="grid w-full grid-cols-3 h-auto gap-1 sm:inline-flex sm:w-fit sm:h-9 sm:gap-0 bg-secondary/50 border border-border mb-6">
@@ -854,7 +859,7 @@ export default function Home() {
               // The summary leads, except on a phone: there it fills a screen by
               // itself, so the chart goes first.
               <div className="flex flex-col-reverse gap-6 sm:flex-col">
-                {egvQuery.isFetching ? <GlucoseSummaryCard summary={null} /> : summary && <GlucoseSummaryCard summary={summary} />}
+                {egvQuery.isFetching ? <GlucoseSummaryCard summary={null} targets={targets} /> : summary && <GlucoseSummaryCard summary={summary} targets={targets} />}
                 <Card className="bg-card border-border">
                   <CardHeader>
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -862,22 +867,23 @@ export default function Home() {
                         <SegmentedControl label="View" value={view} options={DATA_VIEWS} onChange={setView} />
                         <span className="text-xs font-mono text-muted-foreground max-sm:hidden">({tzLabel})</span>
                       </div>
-                      {view === "stats"
-                        ? comparesDays && <SegmentedControl label="Group by" value={statsBy} options={STATS_GROUPINGS} onChange={setStatsBy} />
-                        : view === "alerts"
-                          ? <SegmentedControl label="Show" value={activityLayout} options={ACTIVITY_LAYOUTS} onChange={setActivityLayout} />
-                          : isAdmin && <ChartRangeControl range={chartRange} />}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {view === "stats" && comparesDays && <SegmentedControl label="Group by" value={statsBy} options={STATS_GROUPINGS} onChange={setStatsBy} />}
+                        {view === "alerts" && <SegmentedControl label="Show" value={activityLayout} options={ACTIVITY_LAYOUTS} onChange={setActivityLayout} />}
+                        {isAdmin && view !== "alerts" && <TargetControl targets={targets} />}
+                        {isAdmin && (view === "timeline" || view === "average") && <ChartRangeControl range={chartRange} />}
+                      </div>
                     </div>
                   </CardHeader>
                   <CardContent>
                     {(view === "average" || view === "stats") && !comparesDays ? (
                       <NeedsMoreDays onLoad={() => handlePreset(14 * 24)} disabled={egvQuery.isFetching} />
                     ) : egvQuery.isFetching ? (
-                      <DataViewSkeleton view={view} statsBy={statsBy} days={rangeDays} />
+                      <DataViewSkeleton view={view} statsBy={statsBy} days={rangeDays} targets={targets} />
                     ) : view === "average" ? (
-                      <AverageDayChart ref={chartRef} records={egvRecords!} timezone={timezone} yRange={chartRange} days={rangeDays!} />
+                      <AverageDayChart ref={chartRef} records={egvRecords!} timezone={timezone} targets={targets} yRange={chartRange} days={rangeDays!} />
                     ) : view === "stats" ? (
-                      <GlucoseStatsTable records={egvRecords!} timezone={timezone} by={statsBy} />
+                      <GlucoseStatsTable records={egvRecords!} timezone={timezone} targets={targets} by={statsBy} />
                     ) : view === "alerts" ? (
                       <>
                         <ActivityView layout={activityLayout} activity={activity} timezone={timezone} days={rangeDays!} />
@@ -888,13 +894,13 @@ export default function Home() {
                       </>
                     ) : (
                       <>
-                        <EgvChart ref={chartRef} records={egvRecords!} timezone={timezone} yRange={chartRange} activity={activity} />
+                        <EgvChart ref={chartRef} records={egvRecords!} timezone={timezone} targets={targets} yRange={chartRange} activity={activity} />
                         {/* Same height as the placeholder's, with or without the live entry. */}
                         <div className={"flex flex-wrap content-start items-center gap-x-4 gap-y-1.5 mt-4 text-xs font-mono text-muted-foreground " + BELOW_VIEW.timeline}>
-                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 shrink-0 bg-[oklch(0.75_0.15_60)]" /><span>{GLUCOSE_LIMITS.low} / {GLUCOSE_LIMITS.high} mg/dL thresholds</span></div>
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 shrink-0 bg-[oklch(0.75_0.15_60)]" /><span>{targets.night ? `Limits ${targets.day.low} / ${targets.day.high}, night ${targets.night.low} / ${targets.night.high}` : `${targets.day.low} / ${targets.day.high} mg/dL thresholds`}</span></div>
                           <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.72_0.15_145)] opacity-10 rounded-sm" /><span>Target range</span></div>
-                          <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.75_0.15_60)] opacity-40 rounded-sm" /><span>Above {GLUCOSE_LIMITS.high}</span></div>
-                          <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.65_0.25_25)] opacity-50 rounded-sm" /><span>Below {GLUCOSE_LIMITS.low}</span></div>
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.75_0.15_60)] opacity-40 rounded-sm" /><span>Above {targets.night ? "target" : targets.day.high}</span></div>
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-3 shrink-0 bg-[oklch(0.65_0.25_25)] opacity-50 rounded-sm" /><span>Below {targets.night ? "target" : targets.day.low}</span></div>
                           {liveCount > 0 && (
                             <div className="flex items-center gap-1.5"><div className="w-4 shrink-0 border-t-2 border-dashed border-[oklch(0.72_0.15_180)]" /><span>Live (Dexcom Share)</span></div>
                           )}

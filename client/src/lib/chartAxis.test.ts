@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bandGradientOffset, DRAW_MS, drawTimings, excursionGradientOffset, yAxisDomain, yAxisTicks } from "./chartAxis";
+import { DRAW_MS, drawTimings, yAxisDomain, yAxisTicks } from "./chartAxis";
 
 describe("yAxisDomain", () => {
   it("uses the configured range when every reading fits", () => {
@@ -32,53 +32,6 @@ describe("yAxisTicks", () => {
         expect(t).toBeLessThanOrEqual(hi);
       }
     }
-  });
-});
-
-describe("excursionGradientOffset", () => {
-  it("switches where the threshold falls between the extremes", () => {
-    // Area for highs spans 260 (top) to 160 (bottom); 180 is 80% of the way down.
-    expect(excursionGradientOffset([160, 220, 260], 180)).toBeCloseTo(0.8, 10);
-    // Area for lows spans 220 down to 60; 80 is 0.875 of the way down.
-    expect(excursionGradientOffset([60, 140, 220], 80)).toBeCloseTo(0.875, 10);
-  });
-
-  it("fills everything when every reading is beyond a high threshold", () => {
-    expect(excursionGradientOffset([200, 240], 180)).toBe(1);
-  });
-
-  it("fills nothing above a high threshold no reading reaches", () => {
-    expect(excursionGradientOffset([100, 150], 180)).toBe(0);
-  });
-
-  it("fills everything below a low threshold when every reading is under it", () => {
-    // Fill runs from the offset to the bottom, so 0 means all of it.
-    expect(excursionGradientOffset([50, 70], 80)).toBe(0);
-  });
-
-  it("copes with a flat line on the threshold", () => {
-    expect(excursionGradientOffset([180, 180], 180)).toBe(0);
-    expect(excursionGradientOffset([], 180)).toBe(0);
-  });
-});
-
-describe("bandGradientOffset", () => {
-  it("changes colour where the limit crosses the band", () => {
-    // A band from 220 down to 60: 180 is a quarter of the way down, 80 is seven eighths.
-    expect(bandGradientOffset(220, 60, 180)).toBeCloseTo(0.25, 10);
-    expect(bandGradientOffset(220, 60, 80)).toBeCloseTo(0.875, 10);
-  });
-
-  it("stays on the band's edge when the limit is above or below all of it", () => {
-    expect(bandGradientOffset(150, 100, 180)).toBe(0);
-    expect(bandGradientOffset(150, 100, 80)).toBe(1);
-    expect(bandGradientOffset(260, 200, 180)).toBe(1);
-    expect(bandGradientOffset(70, 60, 80)).toBe(0);
-  });
-
-  it("copes with a band of no height", () => {
-    expect(bandGradientOffset(200, 200, 180)).toBe(1);
-    expect(bandGradientOffset(120, 120, 180)).toBe(0);
   });
 });
 

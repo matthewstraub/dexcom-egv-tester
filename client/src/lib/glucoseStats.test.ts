@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TARGETS_DEFAULT } from "../../../shared/const";
 import {
   bandTime,
   formatActivePct,
@@ -27,38 +28,38 @@ function window(ms: number, from = START) {
 
 describe("summarizeGlucose", () => {
   it("returns null when there are no readings", () => {
-    expect(summarizeGlucose([], window(DAY))).toBeNull();
-    expect(summarizeGlucose(series([null, null]), window(DAY))).toBeNull();
+    expect(summarizeGlucose([], window(DAY), TARGETS_DEFAULT)).toBeNull();
+    expect(summarizeGlucose(series([null, null]), window(DAY), TARGETS_DEFAULT)).toBeNull();
   });
 
   it("puts each reading in the band its colour shows", () => {
-    const s = summarizeGlucose(series([53, 54, 79, 80, 180, 181, 250, 251]), window(HOUR))!;
+    const s = summarizeGlucose(series([53, 54, 79, 80, 180, 181, 250, 251]), window(HOUR), TARGETS_DEFAULT)!;
     expect(s.bands).toEqual({ veryLow: 1 / 8, low: 2 / 8, inRange: 2 / 8, high: 2 / 8, veryHigh: 1 / 8 });
   });
 
   it("computes the mean, population SD and CV", () => {
-    const s = summarizeGlucose(series([100, 200, 100, 200]), window(HOUR))!;
+    const s = summarizeGlucose(series([100, 200, 100, 200]), window(HOUR), TARGETS_DEFAULT)!;
     expect(s.mean).toBe(150);
     expect(s.sd).toBe(50);
     expect(s.cv).toBeCloseTo(33.33, 2);
   });
 
   it("skips readings with no value", () => {
-    const s = summarizeGlucose(series([100, null, 200]), window(HOUR))!;
+    const s = summarizeGlucose(series([100, null, 200]), window(HOUR), TARGETS_DEFAULT)!;
     expect(s.count).toBe(2);
     expect(s.mean).toBe(150);
   });
 
   it("gives a GMI only for windows of 14 days or more", () => {
     const readings = series(Array(12).fill(154));
-    expect(summarizeGlucose(readings, window(14 * DAY - 60_000))!.gmi).toBeNull();
-    expect(summarizeGlucose(readings, window(14 * DAY))!.gmi).toBeCloseTo(gmiFromMean(154), 10);
+    expect(summarizeGlucose(readings, window(14 * DAY - 60_000), TARGETS_DEFAULT)!.gmi).toBeNull();
+    expect(summarizeGlucose(readings, window(14 * DAY), TARGETS_DEFAULT)!.gmi).toBeCloseTo(gmiFromMean(154), 10);
     // 154 mg/dL is the GMI goal of 7%.
     expect(gmiFromMean(154)).toBeCloseTo(6.99, 2);
   });
 
   it("counts a full day of readings as 100% active, with no gaps", () => {
-    const s = summarizeGlucose(series(Array(288).fill(120)), window(DAY))!;
+    const s = summarizeGlucose(series(Array(288).fill(120)), window(DAY), TARGETS_DEFAULT)!;
     expect(s.activePct).toBe(100);
     expect(s.longestGapMs).toBe(READING_INTERVAL_MS);
   });
@@ -66,7 +67,7 @@ describe("summarizeGlucose", () => {
   it("finds a missing hour", () => {
     const values: Array<number | null> = Array(288).fill(120);
     const readings = series(values).filter((_, i) => i < 100 || i >= 112);
-    const s = summarizeGlucose(readings, window(DAY))!;
+    const s = summarizeGlucose(readings, window(DAY), TARGETS_DEFAULT)!;
     expect(s.longestGapMs).toBe(13 * READING_INTERVAL_MS);
     expect(s.activePct).toBeCloseTo((276 / 288) * 100, 5);
   });
@@ -77,26 +78,26 @@ describe("summarizeGlucose", () => {
       systemTime: new Date(START + 150_000 + i * (READING_INTERVAL_MS + 2_000)).toISOString(),
       value: 120,
     }));
-    expect(summarizeGlucose(readings, window(15 * DAY))!.activePct).toBe(100);
+    expect(summarizeGlucose(readings, window(15 * DAY), TARGETS_DEFAULT)!.activePct).toBe(100);
   });
 
   it("doesn't count time after the newest reading as missing", () => {
     // Twelve hours of readings in a 24-hour window: the rest hasn't synced yet.
-    const s = summarizeGlucose(series(Array(144).fill(120)), window(DAY))!;
+    const s = summarizeGlucose(series(Array(144).fill(120)), window(DAY), TARGETS_DEFAULT)!;
     expect(s.activePct).toBe(100);
   });
 
   it("counts a late first reading as a gap from the window start", () => {
     const readings = series(Array(12).fill(120), START + 2 * HOUR);
-    const s = summarizeGlucose(readings, window(DAY))!;
+    const s = summarizeGlucose(readings, window(DAY), TARGETS_DEFAULT)!;
     expect(s.longestGapMs).toBe(2 * HOUR + 150_000);
     expect(s.activePct).toBeLessThan(40);
   });
 
   it("reads records in any order", () => {
     const readings = series([100, 120, 140, 160]);
-    const forwards = summarizeGlucose(readings, window(HOUR))!;
-    const backwards = summarizeGlucose([...readings].reverse(), window(HOUR))!;
+    const forwards = summarizeGlucose(readings, window(HOUR), TARGETS_DEFAULT)!;
+    const backwards = summarizeGlucose([...readings].reverse(), window(HOUR), TARGETS_DEFAULT)!;
     expect(backwards).toEqual(forwards);
   });
 });

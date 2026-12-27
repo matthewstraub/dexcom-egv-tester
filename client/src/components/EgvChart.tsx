@@ -10,19 +10,19 @@ import {
   Tooltip,
   ResponsiveContainer,
   ReferenceLine,
-  ReferenceArea,
 } from "recharts";
-import { CHART_RANGE_DEFAULT, type TimezoneMode } from "../../../shared/const";
+import { CHART_RANGE_DEFAULT, type GlucoseTargets, type TimezoneMode } from "../../../shared/const";
 import { formatTime, formatDateTime, formatDateTimeShort } from "@/lib/timezone";
 import { GLUCOSE_LIMITS, getGlucoseColor, TREND_ARROWS } from "@/lib/glucose";
-import { drawTimings, excursionGradientOffset, yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
+import { drawTimings, yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
+import { targetFinder, targetSpans } from "@/lib/targets";
 import { useFinishableChart, type ChartHandle } from "@/hooks/useFinishableChart";
+import { TargetBand } from "@/components/TargetBand";
 import { ActivityLane, LANE_PX, LaneTip, MarkLines, type LanePick, type LaneTipHandle } from "@/components/ActivityLane";
 import type { Activity } from "@/lib/activity";
 
 /** Excursion shading, in the colours of high and low readings. */
-const HIGH_SHADE = { color: "oklch(0.75 0.15 60)", opacity: 0.35 };
-const LOW_SHADE = { color: "oklch(0.65 0.25 25)", opacity: 0.45 };
+const SHADES = [{ side: "high", color: "oklch(0.75 0.15 60)", opacity: 0.35 }, { side: "low", color: "oklch(0.65 0.25 25)", opacity: 0.45 }] as const;
 
 interface EgvRecord {
   recordId: string;
@@ -42,13 +42,14 @@ interface EgvRecord {
 interface EgvChartProps {
   records: EgvRecord[];
   timezone: TimezoneMode;
+  targets: GlucoseTargets;
   /** Vertical range in mg/dL; widened automatically to fit any reading outside it. */
   yRange?: ChartRange;
   /** Alerts and logged events for the lane under the plot, oldest first. Without them there's no lane. */
   activity?: Activity;
 }
 
-export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart({ records, timezone, yRange = CHART_RANGE_DEFAULT, activity }, ref) {
+export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart({ records, timezone, targets, yRange = CHART_RANGE_DEFAULT, activity }, ref) {
   // Official and live readings are drawn as separate series: `value` (solid)
   // and `liveValue` (dashed). The last official point carries both, so the
   // dashed line picks up exactly where the solid one ends.
@@ -94,18 +95,9 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
 
   const draw = useMemo(() => drawTimings(chartData), [chartData]);
 
-  // Excursions are shaded by two areas between the line and each threshold.
-  // Each is filled by a gradient with a hard stop at its threshold, so only the
-  // part beyond it shows, following the line's own curve.
-  const shade = useMemo(() => {
-    const values = chartData.map(p => p.glucose).filter((v): v is number => typeof v === "number");
-    return {
-      high: excursionGradientOffset(values, GLUCOSE_LIMITS.high),
-      low: excursionGradientOffset(values, GLUCOSE_LIMITS.low),
-    };
-  }, [chartData]);
+  const spans = useMemo(() => (chartData.length ? targetSpans(targets, chartData[0]!.time, chartData.at(-1)!.time) : []), [chartData, targets]);
   // Plain characters only, so url(#id) also resolves in the exported PNG.
-  const gradientId = "egv" + useId().replace(/[^A-Za-z0-9_-]/g, "");
+  const bandId = "egv" + useId().replace(/[^A-Za-z0-9_-]/g, "");
   // The shading sweeps in once, after the line has drawn. Later updates (a
   // new live reading) follow the line at once rather than replaying that
   // delay. A ref, not state: flipping it mustn't re-render 8,000 points.
@@ -130,44 +122,12 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
     <div className="relative w-full" style={{ height: 320 + lanePx }} ref={box}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-          <defs>
-            <linearGradient id={`${gradientId}-high`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset={0} stopColor={HIGH_SHADE.color} stopOpacity={HIGH_SHADE.opacity} />
-              <stop offset={shade.high} stopColor={HIGH_SHADE.color} stopOpacity={HIGH_SHADE.opacity} />
-              <stop offset={shade.high} stopColor={HIGH_SHADE.color} stopOpacity={0} />
-            </linearGradient>
-            <linearGradient id={`${gradientId}-low`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset={shade.low} stopColor={LOW_SHADE.color} stopOpacity={0} />
-              <stop offset={shade.low} stopColor={LOW_SHADE.color} stopOpacity={LOW_SHADE.opacity} />
-              <stop offset={1} stopColor={LOW_SHADE.color} stopOpacity={LOW_SHADE.opacity} />
-            </linearGradient>
-          </defs>
           <CartesianGrid
             strokeDasharray="3 3"
             stroke="oklch(0.25 0.02 264)"
             strokeOpacity={0.5}
           />
-          {/* Target range background */}
-          <ReferenceArea
-            y1={GLUCOSE_LIMITS.low}
-            y2={GLUCOSE_LIMITS.high}
-            fill="oklch(0.72 0.15 145)"
-            fillOpacity={0.06}
-          />
-          {/* Low threshold */}
-          <ReferenceLine
-            y={GLUCOSE_LIMITS.low}
-            stroke="oklch(0.75 0.15 60)"
-            strokeDasharray="4 4"
-            strokeOpacity={0.5}
-          />
-          {/* High threshold */}
-          <ReferenceLine
-            y={GLUCOSE_LIMITS.high}
-            stroke="oklch(0.75 0.15 60)"
-            strokeDasharray="4 4"
-            strokeOpacity={0.5}
-          />
+          <Customized component={TargetBand} spans={spans} id={bandId} />
           {/* Urgent low */}
           <ReferenceLine
             y={GLUCOSE_LIMITS.veryLow}
@@ -214,7 +174,7 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
                   <div className="flex items-baseline gap-2">
                     <span
                       className="font-mono text-lg font-bold"
-                      style={{ color: getGlucoseColor(d.glucose) }}
+                      style={{ color: getGlucoseColor(d.glucose, targetFinder(targets)(d.time)) }}
                     >
                       {d.glucose}
                     </span>
@@ -237,15 +197,17 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
               );
             }}
           />
-          {(["high", "low"] as const).map(side => (
+          {/* Each fills from the line to the far edge of the plot, clipped to the part beyond the target. */}
+          {SHADES.map(({ side, color, opacity }) => (
             <Area
               key={side}
               type="monotone"
               dataKey="glucose"
-              baseValue={side === "high" ? GLUCOSE_LIMITS.high : GLUCOSE_LIMITS.low}
+              baseValue={yAxis.domain[side === "high" ? 0 : 1]}
+              clipPath={`url(#${bandId}-${side})`}
               stroke="none"
-              fill={`url(#${gradientId}-${side})`}
-              fillOpacity={1}
+              fill={color}
+              fillOpacity={opacity}
               dot={false}
               activeDot={false}
               tooltipType="none"

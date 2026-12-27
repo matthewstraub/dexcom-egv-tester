@@ -1,3 +1,5 @@
+import type { GlucoseTargets, TargetRange } from "../../../shared/const";
+
 /** Shared glucose display helpers, used by the chart, the summary and the live card. */
 
 export const TREND_ARROWS: Record<string, string> = {
@@ -13,32 +15,41 @@ export const TREND_ARROWS: Record<string, string> = {
   rateOutOfRange: "!",
 };
 
-/**
- * The limits, in mg/dL, everywhere a reading is classed: its colour, the
- * chart's lines and shading, and the time-in-range bands. One set, so a
- * reading's colour always matches the band it's counted in.
- */
-export const GLUCOSE_LIMITS = { veryLow: 54, low: 80, high: 180, veryHigh: 250 } as const;
+/** The outer limits, in mg/dL, which are fixed. The ones for low and high are the target's, which an admin can set. */
+export const GLUCOSE_LIMITS = { veryLow: 54, veryHigh: 250 } as const;
 
 export type GlucoseBand = "veryLow" | "low" | "inRange" | "high" | "veryHigh";
 
-/** Below 54, 54–79, 80–180, 181–250, above 250. */
-export function glucoseBand(value: number): GlucoseBand {
+/**
+ * The band a reading is in, given the target in force at the time. Everything
+ * that classes a reading asks here, so its colour always matches the band it's
+ * counted in.
+ */
+export function glucoseBand(value: number, target: TargetRange): GlucoseBand {
   if (value < GLUCOSE_LIMITS.veryLow) return "veryLow";
-  if (value < GLUCOSE_LIMITS.low) return "low";
-  if (value <= GLUCOSE_LIMITS.high) return "inRange";
+  if (value < target.low) return "low";
+  if (value <= target.high) return "inRange";
   if (value <= GLUCOSE_LIMITS.veryHigh) return "high";
   return "veryHigh";
 }
 
-/** Every band with its name and limits, lowest first. */
-export const GLUCOSE_BANDS: ReadonlyArray<{ band: GlucoseBand; label: string; range: string }> = [
-  { band: "veryLow", label: "Very low", range: `<${GLUCOSE_LIMITS.veryLow}` },
-  { band: "low", label: "Low", range: `${GLUCOSE_LIMITS.veryLow}–${GLUCOSE_LIMITS.low - 1}` },
-  { band: "inRange", label: "In range", range: `${GLUCOSE_LIMITS.low}–${GLUCOSE_LIMITS.high}` },
-  { band: "high", label: "High", range: `${GLUCOSE_LIMITS.high + 1}–${GLUCOSE_LIMITS.veryHigh}` },
-  { band: "veryHigh", label: "Very high", range: `>${GLUCOSE_LIMITS.veryHigh}` },
+/** Every band with its name, lowest first. */
+export const GLUCOSE_BANDS: ReadonlyArray<{ band: GlucoseBand; label: string }> = [
+  { band: "veryLow", label: "Very low" },
+  { band: "low", label: "Low" },
+  { band: "inRange", label: "In range" },
+  { band: "high", label: "High" },
+  { band: "veryHigh", label: "Very high" },
 ];
+
+/** A band's limits, such as "54–79", or null where they differ between day and night. */
+export function bandRange(band: GlucoseBand, { day, night }: GlucoseTargets): string | null {
+  if (band === "veryLow") return `<${GLUCOSE_LIMITS.veryLow}`;
+  if (band === "veryHigh") return `>${GLUCOSE_LIMITS.veryHigh}`;
+  if (night) return null;
+  if (band === "low") return `${GLUCOSE_LIMITS.veryLow}–${day.low - 1}`;
+  return band === "high" ? `${day.high + 1}–${GLUCOSE_LIMITS.veryHigh}` : `${day.low}–${day.high}`;
+}
 
 const RED = "oklch(0.65 0.25 25)";
 const GREEN = "oklch(0.72 0.15 145)";
@@ -56,16 +67,11 @@ export const BAND_COLORS: Record<GlucoseBand, string> = {
   veryHigh: RED,
 };
 
-/**
- * Colour bands for a reading: red below 80 mg/dL (low and urgent low alike, as
- * on the average), green 80–180, amber 181–250, red above 250.
- */
-export function getGlucoseColor(value: number | null): string {
+/** A reading's colour: green in the target, amber above it, and red below it (low and very low alike) or above 250. */
+export function getGlucoseColor(value: number | null, target: TargetRange): string {
   if (value === null) return "oklch(0.58 0.02 264)";
-  if (value < GLUCOSE_LIMITS.low) return RED; // low or urgent low
-  if (value <= GLUCOSE_LIMITS.high) return GREEN; // in range
-  if (value <= GLUCOSE_LIMITS.veryHigh) return AMBER; // high
-  return RED; // very high
+  const band = glucoseBand(value, target);
+  return band === "veryLow" ? RED : BAND_COLORS[band];
 }
 
 /**

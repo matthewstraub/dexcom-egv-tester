@@ -1,4 +1,4 @@
-import type { TimezoneMode } from "../../../shared/const";
+import type { TargetRange, TimezoneMode } from "../../../shared/const";
 import { parseUtc } from "./glucose";
 import { formatDateTime, getLocalTimezoneAbbr } from "./timezone";
 
@@ -168,6 +168,8 @@ export interface ChartExportMeta {
   endDate: string;
   timezone: TimezoneMode;
   avgGlucose: number | null;
+  /** What the average is judged by. */
+  target: TargetRange;
   recordCount: number;
   /** How many of the records are live Dexcom Share readings. */
   liveCount?: number;
@@ -252,7 +254,7 @@ export function layOutChartHeader(
       x: beside ? width - HEADER_PADDING - avgWidth : HEADER_PADDING,
       y,
       font: HEADER_FONTS.avg,
-      fill: meta.avgGlucose < 80 ? "#f7768e" : meta.avgGlucose <= 180 ? "#9ece6a" : "#e0af68",
+      fill: meta.avgGlucose < meta.target.low ? "#f7768e" : meta.avgGlucose <= meta.target.high ? "#9ece6a" : "#e0af68",
     });
   }
   y += 22;

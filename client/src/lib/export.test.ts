@@ -242,7 +242,7 @@ describe("export utilities", () => {
         vi.stubGlobal("window", { getComputedStyle: () => ({}) });
         vi.stubGlobal("XMLSerializer", class { serializeToString() { return ""; } });
         vi.stubGlobal("Image", class { onload = () => {}; set src(_: string) { this.onload(); } });
-        const meta = { title: "Glucose Timeline", startDate: "2026-10-13T00:41:00", endDate: "2026-10-27T00:41:00", timezone: "utc", avgGlucose: 132, recordCount: 4019, liveCount: 13, env: "production" } as const;
+        const meta = { title: "Glucose Timeline", startDate: "2026-10-13T00:41:00", endDate: "2026-10-27T00:41:00", target: { low: 80, high: 180 }, timezone: "utc", avgGlucose: 132, recordCount: 4019, liveCount: 13, env: "production" } as const;
         await exportChartPng({ querySelector: () => svg } as unknown as HTMLDivElement, "production", meta);
         return { image: [canvas.width, canvas.height], ...top };
       };
