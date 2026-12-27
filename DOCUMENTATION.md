@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.20  
+**Version**: 2.21  
 **Last Updated**: December 26, 2026
 
 ---
@@ -283,7 +283,11 @@ A UTC/Local toggle in the header controls how all dates and times are displayed 
 
 **Quick ranges**: buttons above the date inputs fetch the last 24 hours or the last 3, 7, 14 or 30 days in one click (`RANGE_PRESETS` in `client/src/lib/queryWindow.ts`). Thirty days is the most Dexcom allows per request. In Production each range ends now; in Sandbox, whose data isn't live, it ends at the newest reading. Editing a date clears the selection and labels the range "custom dates". What Fetch does while a quick range is selected is covered under "Default range" in §7.7.
 
-**Date boxes**: iPhone and iPad Safari add a date box's padding and border on top of its full width. Left alone, `startDate` and `endDate` reach the edge of their card on a phone, and overlap each other and the Fetch button on wider screens, where they sit side by side. A rule in `client/src/index.css` gives them the size they have in other browsers, which skip it. The tests run without a browser and can't cover this, so after changing these inputs, look at them in Safari on an iPhone, or in the iOS Simulator.
+**Date boxes**: iPhone and iPad Safari add a date box's padding and border on top of its full width. Left alone, `startDate` and `endDate` reach the edge of their card on a phone, and overlap each other and the Fetch button on wider screens, where they sit side by side. A rule in `client/src/index.css` gives them the size they have in other browsers, which skip it.
+
+The two boxes and the Fetch button share a row from 768px and are stacked below that, where the card has at most 542px of room and Chrome needs 577px for two whole dates and the button. Letting the boxes shrink doesn't help: a box narrower than its date cuts off the end, which is the AM or PM. In Sandbox the dates end at the newest reading, so they include seconds and are wider, and in Chrome the button wraps below them from 768 to 1023px.
+
+The tests run without a browser and can't cover any of this. After changing these inputs, look at them in Safari on an iPhone or in the iOS Simulator, and in Chrome from 640 to 1024px, in Sandbox as well as Production.
 
 **Fetching again**: Fetch and the quick ranges always send a request, even for the window already on the page, so pressing one again retries after an error or picks up readings that have synced since. React Query fetches by itself only when the window changes or the query is switched on, so for an unchanged window `runQuery` (in `client/src/pages/Home.tsx`) calls `refetch()`, for the readings, alerts and events alike. It must not do that when the dates are changing: until the next render the query still holds the old window, and would fetch that one. The last error is hidden while a new attempt runs. If the attempt fails, any readings already loaded for that window stay on the page, below the error.
 
