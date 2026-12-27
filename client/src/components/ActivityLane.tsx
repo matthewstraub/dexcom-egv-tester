@@ -17,6 +17,9 @@ const ROW_PX = 16;
 /** The lane's height, which the chart adds between its plot and the time labels. */
 export const LANE_PX = LANE_ROWS.length * ROW_PX;
 const ICON_PX = 14;
+/** A letter's width in the lane's 10px type, and the space either side of the words in an empty row. */
+const CHAR_PX = 6;
+const WHY_PAD_PX = 6;
 
 /** One colour a row. The icon says what an entry was, since a colour each couldn't be told apart. */
 export const ROW_COLORS: Record<LaneRow, string> = {
@@ -87,7 +90,7 @@ interface ActivityLaneProps {
  * Alerts and logged events under a chart, on its time axis. Drawn by Recharts,
  * inside its SVG, so the lane lines up at any width and is in the saved PNG.
  */
-export function ActivityLane({ activity: { marks, alertsNote, eventsNote }, coveredTo, onPick, xAxisMap, offset }: ActivityLaneProps) {
+export function ActivityLane({ activity: { marks, alertsNote, eventsNote, why }, coveredTo, onPick, xAxisMap, offset }: ActivityLaneProps) {
   const [guide, setGuide] = useState<number | null>(null);
   // A finger leaves the details up. Touching anywhere else puts them away.
   useEffect(() => {
@@ -106,6 +109,7 @@ export function ActivityLane({ activity: { marks, alertsNote, eventsNote }, cove
   const right = left + width;
   const laneTop = top + height;
   const x = (time: number) => Math.min(right, Math.max(left, scale(time)));
+  const covered = Math.max(0, x(coveredTo) - left);
   const centre = (row: LaneRow) => laneTop + (LANE_ROWS.findIndex((r) => r.row === row) + 0.5) * ROW_PX;
 
   const pick = (e: PointerEvent<SVGRectElement>) => {
@@ -123,10 +127,17 @@ export function ActivityLane({ activity: { marks, alertsNote, eventsNote }, cove
         const y = centre(row);
         const bars = row === "low" || row === "high";
         const icons = bars ? null : placeIcons(mine.map((m) => x(m.time)), ICON_PX, right);
+        const loaded = !(row === "logged" ? eventsNote : alertsNote);
         return (
           <g key={row}>
-            <rect x={left} y={y - ROW_PX / 2 + 1} width={Math.max(0, x(coveredTo) - left)} height={ROW_PX - 2} rx={2} fill="oklch(0.3 0.02 264)" fillOpacity={0.35} />
+            <rect x={left} y={y - ROW_PX / 2 + 1} width={covered} height={ROW_PX - 2} rx={2} fill="oklch(0.3 0.02 264)" fillOpacity={0.35} />
             <text x={left - 8} y={y} dy="0.32em" textAnchor="end" fill="oklch(0.58 0.02 264)" fontSize={10} fontFamily="Fira Code">{label}</text>
+            {!mine.length && loaded && (
+              // Edged in the row's own colour, so the chart's time lines don't run through the words.
+              <text x={left + WHY_PAD_PX} y={y} dy="0.32em" fill="oklch(0.58 0.02 264)" fontSize={10} fontFamily="Fira Code" strokeWidth={4} style={{ stroke: "color-mix(in srgb, oklch(0.3 0.02 264) 35%, var(--card))", paintOrder: "stroke" }}>
+                {why.rows[row].find((words) => words.length * CHAR_PX + 2 * WHY_PAD_PX <= covered) ?? why.rows[row].at(-1)}
+              </text>
+            )}
             {mine.map((m, i) => {
               const color = MARK_COLORS[m.kind];
               if (bars) {
@@ -150,7 +161,6 @@ export function ActivityLane({ activity: { marks, alertsNote, eventsNote }, cove
       {[
         { text: alertsNote, y: laneTop + 1.5 * ROW_PX },
         { text: eventsNote, y: centre("logged") },
-        { text: !marks.length && !alertsNote && !eventsNote ? "No alerts or logged events" : undefined, y: laneTop + LANE_PX / 2 },
       ].map(({ text, y }) => text && (
         <text key={y} x={left + width / 2} y={y} dy="0.32em" textAnchor="middle" fill="oklch(0.58 0.02 264)" fontSize={11} fontFamily="Fira Code">{text}</text>
       ))}

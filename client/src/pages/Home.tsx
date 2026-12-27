@@ -18,6 +18,7 @@ import { ACTIVITY_VIEW_HEIGHT, ActivityView, type ActivityLayout } from "@/compo
 import { AlertSettingsCard } from "@/components/AlertSettingsCard";
 import { alertMarks, eventMarks, glucoseLookup, readRecords } from "@/lib/activity";
 import { deviceSettings } from "@/lib/alertSettings";
+import { whyEmpty } from "@/lib/whyEmpty";
 import { GLUCOSE_LIMITS, parseUtc } from "@/lib/glucose";
 import { summarizeGlucose } from "@/lib/glucoseStats";
 import { PROFILE_MIN_DAYS } from "@/lib/dayProfile";
@@ -465,6 +466,8 @@ export default function Home() {
     if (start >= end) { toast.error("Start date must be before end date"); return; }
     const diffDays = (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24);
     if (diffDays > MAX_WINDOW_DAYS) { toast.error(`Date range is ${diffDays.toFixed(1)} days. Dexcom API maximum is ${MAX_WINDOW_DAYS} days.`); return; }
+    // The alert settings aren't tied to a window, so new dates alone wouldn't fetch them again.
+    void devicesQuery.refetch({ cancelRefetch: false });
     // React Query fetches by itself only when the window changes or the query is
     // switched on. Asking for the same window again changes neither, so it takes
     // a refetch. Never when the dates are changing: until the next render the
@@ -566,7 +569,8 @@ export default function Home() {
   const avgGlucose = summary?.mean ?? null;
   // Memoized, so the chart's lane is only redrawn when something in it changes.
   const glucoseAt = useMemo(() => glucoseLookup(egvRecords ?? []), [egvRecords]);
-  const activity = useMemo(() => ({ marks, alertsNote, eventsNote, glucoseAt }), [marks, alertsNote, eventsNote, glucoseAt]);
+  const why = useMemo(() => whyEmpty(devices, egvRecords ?? []), [devices, egvRecords]);
+  const activity = useMemo(() => ({ marks, alertsNote, eventsNote, glucoseAt, why }), [marks, alertsNote, eventsNote, glucoseAt, why]);
   const baseUrl = DEXCOM_BASE_URLS[dexcomEnv];
   const isProduction = dexcomEnv === "production";
 

@@ -13,7 +13,7 @@ The whole site sits behind a password. A **viewer** password opens the EGV Data 
 - **Summary of the fetched range** — average, GMI (an estimated A1C), standard deviation, variability and sensor coverage, with the usual clinical goals beside them, and a five-band time-in-range bar.
 - **Glucose timeline chart** with a vertical range admins can set for everyone, target-range shading, low/high/urgent-low thresholds, highs and lows filled in, and trend arrows and rate-of-change on hover.
 - **Average day and statistics** in the same card, for ranges of 3 days or more — every day laid over one 24-hour clock, with the median, shaded bands for how much it varies and a line at the current time, and time in range, average and spread by hour or weekday.
-- **Alerts and logged events** — the alerts the Dexcom app raised, and the insulin and fingersticks logged in it, in a lane under the timeline and in a view of their own: how often each comes and when in the day, or a list. Below them, the alert limits set on the device. Which entries Dexcom passes on [depends on the app](DOCUMENTATION.md#31-dexcom-api).
+- **Alerts and logged events** — the alerts the Dexcom app raised, and the insulin and fingersticks logged in it, in a lane under the timeline and in a view of their own: how often each comes and when in the day, or a list. Where there are none it says why, such as a limit that was never reached. Below them, the alert limits set on the device. Which entries Dexcom passes on [depends on the app](DOCUMENTATION.md#31-dexcom-api).
 - **UTC / local timezone toggle** applied consistently across inputs, axis labels, tooltips and exports. Dates are always converted to UTC before hitting the API.
 - **Raw response viewer** with syntax highlighting, so you can see exactly what Dexcom returned.
 - **Live current glucose (Production, optional)** — the official API runs an hour behind. With Dexcom Share credentials configured, a card above the tabs shows the latest reading, its trend and its age, refreshed every minute, and queries that run up to the present are extended with Share readings, drawn dashed. Share is unofficial; see [DOCUMENTATION.md §3.4](DOCUMENTATION.md#34-dexcom-share-optional).
@@ -81,7 +81,7 @@ Without a `DATABASE_URL` the app still boots, but the EGV Data tab stays disable
 client/src/
   pages/            Home (tabs), NotFound
   components/       EgvChart, ActivityLane, AverageDayChart, GlucoseStatsTable, ActivityView, GlucoseSummaryCard, AlertSettingsCard, LiveGlucoseCard, SegmentedControl, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
-  lib/              timezone, export, glucose, glucoseStats, dayProfile, activity, alertSettings, mergeLiveReadings, chartAxis, queryWindow, trpc, utils
+  lib/              timezone, export, glucose, glucoseStats, dayProfile, activity, alertSettings, whyEmpty, mergeLiveReadings, chartAxis, queryWindow, trpc, utils
   hooks/            useFinishableChart, useNow, useComposition, useMobile, usePersistFn
 server/
   dexcom.ts         Dexcom service layer: tokens, refresh, API calls

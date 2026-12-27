@@ -1,8 +1,9 @@
 import { cloneElement, createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { Mark } from "@/lib/activity";
+import type { Activity, Mark } from "@/lib/activity";
 import { TOUCH_MARKS } from "@/lib/export";
+import { whyEmpty } from "@/lib/whyEmpty";
 
 // Recharts animates by default only where it finds a browser. With this it does
 // here too, so a series that ignores `animate` can't pass for a finished one.
@@ -12,12 +13,13 @@ vi.setSystemTime(Date.UTC(2026, 9, 5, 15, 32));
 
 let animate: boolean;
 let touched = false;
+let width = 900;
 vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: () => ({ box: null, animate }) }));
 vi.mock("recharts", async (original) => ({
   ...(await original<typeof import("recharts")>()),
   // The real one measures the page.
   ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) => {
-    const chart = cloneElement(children, { width: 900, height: 320 });
+    const chart = cloneElement(children, { width, height: 320 });
     return touched ? withFingerOn(chart) : chart;
   },
 }));
@@ -79,14 +81,15 @@ describe("the lane under the timeline", () => {
   const [start, end] = [records[0]!, records.at(-1)!].map((r) => Date.parse(r.systemTime)) as [number, number];
   const at = (share: number) => start + share * (end - start);
   const mark = (more: Partial<Mark>): Mark => ({ id: "low", kind: "low", row: "low", label: "Low", time: at(0.25), end: at(0.5), acknowledged: null, amount: null, value: null, ...more });
-  const drawn = (activity?: { marks: Mark[]; glucoseAt: () => null }) => {
+  const drawn = (marks?: Mark[], notes: Pick<Activity, "alertsNote" | "eventsNote"> = {}) => {
     animate = false;
+    const activity = marks && { marks, ...notes, glucoseAt: () => null, why: whyEmpty([], records) };
     return renderToStaticMarkup(createElement(EgvChart, { ...props, activity }));
   };
 
   // Recharts places the lane and tells it where its axis is, so an update could move it or leave it out.
   it("puts everything at its time on the chart's own axis, as far as the official readings go", () => {
-    const markup = drawn({ marks: [mark({}), mark({ id: "dose", kind: "fastInsulin", row: "logged", time: at(0.75), end: null })], glucoseAt: () => null });
+    const markup = drawn([mark({}), mark({ id: "dose", kind: "fastInsulin", row: "logged", time: at(0.75), end: null })]);
     const level = /recharts-cartesian-grid-horizontal.*?<line [^>]*>/s.exec(markup)![0];
     const [left, right] = ["x1", "x2"].map((name) => Number(new RegExp(` ${name}="([\\d.]+)"`).exec(level)![1])) as [number, number];
     const lane = markup.slice(markup.indexOf("<g data-lane"));
@@ -100,6 +103,20 @@ describe("the lane under the timeline", () => {
     expect(tail![0]! + tail![1]!).toBeCloseTo(x(0.5), 3);
     expect(icon).toBeCloseTo(x(0.75), 3);
     expect(backdrop![0]! + backdrop![1]!).toBeCloseTo(x(371 / 383), 3);
+  });
+
+  /** What the lane says in its rows, without their names. */
+  const said = (markup: string) => Array.from(markup.slice(markup.indexOf("<g data-lane")).matchAll(/<text [^>]*>(\w+ [^<]*)<\/text>/g), ([, words]) => words);
+
+  it("says why in the rows that are empty, and only in those, as fully as there's room for", () => {
+    expect(said(drawn([mark({})]))).toEqual(["No high alerts", "No other alerts", "Nothing logged in the Dexcom app"]);
+    for (width of [260, 150]) expect(said(drawn([mark({})]))).toEqual(["No high alerts", "No other alerts", "Nothing logged"]);
+    width = 900;
+  });
+
+  it("doesn't say there were none of what it couldn't load", () => {
+    expect(said(drawn([], { alertsNote: "Not loaded" }))).toEqual(["Nothing logged in the Dexcom app", "Not loaded"]);
+    expect(said(drawn([], { eventsNote: "Not loaded" }))).toEqual(["No low alerts", "No high alerts", "No other alerts", "Not loaded"]);
   });
 
   it("isn't there without alerts to show", () => {

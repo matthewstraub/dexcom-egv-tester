@@ -38,6 +38,8 @@ export interface DeviceSettings {
   schedules: Array<{ name: string; when: string | null }>;
   /** One row for each alert, with a value for each schedule. */
   rows: Array<{ label: string; values: SettingValue[] }>;
+  /** The same settings as Dexcom sent them: each alert's, from every schedule in force. */
+  settings: AlertSetting[];
 }
 
 const APPS: Record<string, string> = { g6: "G6", "g6+": "G6", g7: "G7", dexcomone: "ONE", d1g7: "ONE+" };
@@ -90,6 +92,7 @@ function describeDevice(device: DeviceRecord, sentAt: number | null): DeviceSett
       s.isDefaultSchedule ? { name: "Everyday", when: null } : { name: s.alertScheduleName || "Second schedule", when: describeHours(s) }
     ),
     rows: SETTINGS.filter(({ name }) => schedules.some((s) => find(s, name))).map(({ name, label }) => ({ label, values: schedules.map((s) => describeSetting(find(s, name))) })),
+    settings: SETTINGS.flatMap(({ name }) => schedules.flatMap((s) => find(s, name) ?? [])),
   };
 }
 
