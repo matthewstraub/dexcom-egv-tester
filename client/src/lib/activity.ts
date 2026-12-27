@@ -8,6 +8,7 @@ import { quantile, wallClock } from "./dayProfile";
 import { parseUtc } from "./glucose";
 import { formatDuration, usableReadings, type GlucoseRecord } from "./glucoseStats";
 import { formatTimeOfDay } from "./timezone";
+import type { WhyEmpty } from "./whyEmpty";
 
 /** The rows of the lane, from the top. */
 export type LaneRow = "low" | "high" | "other" | "logged";
@@ -72,6 +73,8 @@ export interface Activity {
   /** The same for the logged events. */
   eventsNote?: string;
   glucoseAt: (time: number) => number | null;
+  /** What to say where there are none. */
+  why: WhyEmpty;
 }
 
 /**

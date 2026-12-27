@@ -2,9 +2,10 @@ import { useMemo, type ReactNode } from "react";
 import type { TimezoneMode } from "../../../shared/const";
 import { MarkIcon, ROW_COLORS } from "@/components/ActivityLane";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { acknowledgedAfter, ALERT_KINDS, alertLength, clockTime, countMarks, EVENT_KINDS, type Activity, type Mark, type MarkCount } from "@/lib/activity";
+import { acknowledgedAfter, ALERT_KINDS, alertLength, clockTime, countMarks, EVENT_KINDS, type Activity, type AlertKind, type Mark, type MarkCount } from "@/lib/activity";
 import { formatDayLabel, formatHour } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
+import type { WhyEmpty } from "@/lib/whyEmpty";
 
 export type ActivityLayout = "counts" | "list";
 
@@ -27,20 +28,31 @@ function Head({ children, className }: { children?: ReactNode; className?: strin
   return <TableHead className={cn("h-10 pb-2 text-right align-bottom text-[11px] font-normal text-muted-foreground", className)}>{children}</TableHead>;
 }
 
-function Group({ title, rows, days, empty }: { title: string; rows: MarkCount[]; days: number; empty: string }) {
+/** An explanation in full, or on a phone, as short as it comes. */
+function Why({ reason }: { reason: string[] }) {
+  return <><span className="sm:hidden">{reason.at(-1)}</span><span className="max-sm:hidden">{reason[0]}</span></>;
+}
+
+function Group({ title, rows, days, empty, why = {} }: { title: string; rows: MarkCount[]; days: number; empty: string; why?: WhyEmpty["kinds"] }) {
   return (
     <TableBody className="border-t border-border first:border-t-0">
       <TableRow className="h-8 border-border/50 hover:bg-transparent">
         <th scope="rowgroup" colSpan={5} className="py-0 pl-2 text-left text-[11px] font-normal uppercase tracking-wide text-muted-foreground">{title}</th>
       </TableRow>
-      {rows.length === 0 && <TableRow className="h-8 hover:bg-transparent"><TableCell colSpan={5} className="py-0 pl-2 text-muted-foreground">{empty}</TableCell></TableRow>}
+      {rows.length === 0 && <TableRow className="h-8 hover:bg-transparent"><TableCell colSpan={5} className="whitespace-normal py-0 pl-2 text-muted-foreground">{empty}</TableCell></TableRow>}
       {rows.map((r) => (
         <TableRow key={r.kind} className={cn("h-8 border-border/50", r.count === 0 && "text-muted-foreground")}>
           <th scope="row" className="whitespace-nowrap py-0 pl-2 pr-1 text-left font-normal sm:pr-3"><span className="flex items-center gap-2"><MarkIcon kind={r.kind} /><span className="sm:hidden">{r.short}</span><span className="max-sm:hidden">{r.label}</span></span></th>
-          <TableCell className="w-full py-0"><DayStrip times={r.times} row={r.row} /></TableCell>
-          <TableCell className="py-0 text-right font-semibold tabular-nums">{r.count}</TableCell>
-          <TableCell className={cn("py-0 text-right tabular-nums", FROM_SM)}>{r.count === 0 || days < 2 ? "–" : r.count / days < 0.1 ? "<0.1" : (r.count / days).toFixed(1)}</TableCell>
-          <TableCell className={cn("whitespace-nowrap py-0 text-right tabular-nums", FROM_SM)}>{r.typical ?? "–"}</TableCell>
+          {r.count === 0 && why[r.kind as AlertKind] ? (
+            <TableCell colSpan={4} className="whitespace-normal py-0 text-[11px] leading-3.5"><Why reason={why[r.kind as AlertKind]!} /></TableCell>
+          ) : (
+            <>
+              <TableCell className="w-full py-0"><DayStrip times={r.times} row={r.row} /></TableCell>
+              <TableCell className="py-0 text-right font-semibold tabular-nums">{r.count}</TableCell>
+              <TableCell className={cn("py-0 text-right tabular-nums", FROM_SM)}>{r.count === 0 || days < 2 ? "–" : r.count / days < 0.1 ? "<0.1" : (r.count / days).toFixed(1)}</TableCell>
+              <TableCell className={cn("whitespace-nowrap py-0 text-right tabular-nums", FROM_SM)}>{r.typical ?? "–"}</TableCell>
+            </>
+          )}
         </TableRow>
       ))}
     </TableBody>
@@ -48,7 +60,7 @@ function Group({ title, rows, days, empty }: { title: string; rows: MarkCount[];
 }
 
 /** How many alerts and logged events of each kind, and when in the day they come. */
-function Counts({ activity: { marks, alertsNote, eventsNote }, timezone, days }: { activity: Activity; timezone: TimezoneMode; days: number }) {
+function Counts({ activity: { marks, alertsNote, eventsNote, why }, timezone, days }: { activity: Activity; timezone: TimezoneMode; days: number }) {
   const alerts = useMemo(() => countMarks(marks, ALERT_KINDS, timezone).filter((r) => r.kind !== "otherAlert" || r.count), [marks, timezone]);
   const events = useMemo(() => countMarks(marks, EVENT_KINDS, timezone).filter((r) => r.count), [marks, timezone]);
   return (
@@ -65,8 +77,8 @@ function Counts({ activity: { marks, alertsNote, eventsNote }, timezone, days }:
           <Head className={FROM_SM}>Typical</Head>
         </TableRow>
       </TableHeader>
-      <Group title="Dexcom alerts" rows={alertsNote ? [] : alerts} days={days} empty={alertsNote ?? ""} />
-      <Group title="Logged in the Dexcom app" rows={events} days={days} empty={eventsNote ?? "Nothing logged in this range"} />
+      <Group title="Dexcom alerts" rows={alertsNote ? [] : alerts} days={days} empty={alertsNote ?? ""} why={why.kinds} />
+      <Group title="Logged in the Dexcom app" rows={events} days={days} empty={eventsNote ?? why.rows.logged[0]!} />
     </Table>
   );
 }

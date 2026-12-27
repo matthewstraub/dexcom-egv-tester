@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.21  
+**Version**: 2.22  
 **Last Updated**: December 26, 2026
 
 ---
@@ -254,6 +254,7 @@ The table below maps each significant file to its responsibility in the applicat
 | `client/src/lib/dayProfile.ts` | Readings grouped by time of day or weekday: `averageDay()` for the chart, `statsByHour()` and `statsByWeekday()` for the table, and the number of days they need (§7.3) |
 | `client/src/lib/activity.ts` | Turns Dexcom's alert and event records into what's shown: `alertMarks()` and `eventMarks()`, the counts, and which marks a pointer is on (§7.3) |
 | `client/src/lib/alertSettings.ts` | `deviceSettings()`: which devices are in use, and their alert settings in words (§7.3) |
+| `client/src/lib/whyEmpty.ts` | `whyEmpty()`: why the lane's rows, and the alerts in the counts, have nothing in them (§7.3) |
 | `client/src/components/JsonViewer.tsx` | Syntax-highlighted JSON viewer for raw API responses, with a size cap (§7.6) |
 | `client/src/lib/timezone.ts` | Timezone conversion utilities — UTC/local formatting, including times of day, days and weekday names, and input-to-API date conversion |
 | `client/src/components/ChartRangeControl.tsx` | Admin-only popover for setting the charts' vertical range (§7.3) |
@@ -333,11 +334,27 @@ The summary sits above the chart, except on a phone (under 640px), where it woul
 
 Pointing at a mark, or touching it, shows what it was, the reading at the time, how long it lasted, how soon it was acknowledged, and what else happened within half an hour. The lane stops at the last official reading, since alerts are an hour behind too. Where a row has too many icons to keep each near its time, they become plain ticks. The lane is drawn inside the chart's SVG, so it lines up at any width and is in the PNG (§7.4).
 
+**Empty rows**: a row with nothing in it says why. Otherwise an empty High row looks like a fault, since the chart shades highs from 180 and the alert may be set well above that. `whyEmpty` in `client/src/lib/whyEmpty.ts` works it out from the alert settings and the readings in the range. For high alerts set at 250, say:
+
+| The row says | When |
+|--------------|------|
+| Alert is off | The alert is switched off |
+| Alert set at 250, highest was 240 | No reading went above the limit. If a timed schedule or a second device has another limit, it's the one that would be reached first |
+| Alert waits for 1h above 250, none lasted that long | Readings did, but for less time than the alert is set to wait |
+| None yet: alerts run an hour behind | Only live readings did, and their alerts haven't come through |
+| None yet: fetch again to check | The same, 90 minutes or more ago. Live readings keep coming on an open page, but alerts only load with Fetch |
+| Went above 250, no alert on record | Readings did, and Dexcom has no alert for it |
+| No high alerts | The reason isn't clear |
+
+It isn't clear when the settings couldn't be loaded or aren't in mg/dL, when readings passed the limit and the schedules differ, when a high was already under way as the range began (its alert would have come before then), or when a gap in the readings hides how long one lasted. The Low row works the same way, and covers the urgent low as well if only the low alert is off. The Other row names which of its alerts are off. For the G7 phone app, the Logged row says there was no insulin or fingerstick, which is all that app shares.
+
+The settings are the ones the device last sent, and Fetch asks for them again. A change partway through the range still doesn't show, which is why a row says there's no alert on record and not that none sounded. The lane shows the longest wording that fits, and nothing is explained while the alerts are loading or if they couldn't be loaded.
+
 One alert comes from Dexcom as several records: when it sounds, when it's acknowledged or repeats, and when it clears. `alertMarks` in `client/src/lib/activity.ts` puts them back together, taking more than 5 hours without a report as the start of a new alert (one can be set to wait 4 before it repeats). The documentation doesn't promise that every clearing is reported, so an alert without one is shown with no end or length. In the logged events, an edited entry counts once and a deleted one not at all (`eventMarks`).
 
 These are extras, and the page never depends on them. They are fetched outside the readings' batch (§7.7), so a slow one doesn't hold up the chart. If one fails, or comes back in a shape the page can't read (`readRecords`), the lane and the Alerts view say it couldn't be loaded and everything else carries on. If fetching the same dates again fails, what was loaded before stays, with a warning that the newest may be missing.
 
-**Alerts view**: the same alerts and logged events, two ways (`client/src/components/ActivityView.tsx`). **Counts** has a row for each kind: how many times, how many a day, where in the day they fall, and the median length or amount. **List** has every one, latest day first. For the G7 phone app, a note says that it shares insulin and fingersticks but not meals or exercise, so that those aren't taken for missing.
+**Alerts view**: the same alerts and logged events, two ways (`client/src/components/ActivityView.tsx`). **Counts** has a row for each kind: how many times, how many a day, where in the day they fall, and the median length or amount. An alert that didn't come says why instead, where that's clear, in a shorter form on phones. **List** has every one, latest day first. For the G7 phone app, a note says that it shares insulin and fingersticks but not meals or exercise, so that those aren't taken for missing.
 
 **Alert settings**: a card below the views with the limits set in the Dexcom app, which opens to every setting in the everyday schedule and in any timed one that's switched on (`client/src/lib/alertSettings.ts`). Dexcom lists every device the account has had, so the card leaves out any that stopped sending more than 30 days before the latest one did. It shows what the device last sent, and can't change it.
 
@@ -569,7 +586,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 249 tests across 21 files:
+There are 267 tests across 23 files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -587,15 +604,17 @@ There are 249 tests across 21 files:
 | `client/src/lib/dayProfile.test.ts` | 16 | Percentiles, the time of day on the clock being shown, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
 | `client/src/lib/activity.test.ts` | 18 | Alerts pieced together from Dexcom's records, logged events with their edited and deleted versions, answers that can't be read, the counts, which mark a pointer is on, and keeping icons apart |
 | `client/src/lib/alertSettings.test.ts` | 4 | The alert settings in words, the schedules in force, and which devices count as in use |
+| `client/src/lib/whyEmpty.test.ts` | 14 | What an empty row says: alerts that are off, limits that weren't reached, alerts that wait or haven't come through yet, and only that there were none when the settings or readings leave room for doubt |
 | `client/src/lib/chartAxis.test.ts` | 18 | Vertical range widening, tick steps, where the shading starts, where a band changes colour, and the draw timings that start the live tail where the official line ends and the shading after both |
 | `client/src/lib/queryWindow.test.ts` | 5 | The default 24-hour window and its rounding to the minute, the quick ranges staying within Dexcom's 30 days, and Sandbox windows ending at the newest reading |
 | `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, its touch marks and "Now" line being left out, and the image growing to fit its header |
-| `client/src/components/finishedChart.test.ts` | 6 | On the timeline and the average day: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out. The timeline's lane keeps to the chart's own time axis |
+| `client/src/components/finishedChart.test.ts` | 8 | On the timeline and the average day: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out. The timeline's lane keeps to the chart's own time axis, and its empty rows say why |
+| `client/src/components/ActivityView.test.ts` | 2 | The counts say why an alert has none in place of its numbers, and don't explain what couldn't be loaded |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 | `server/docs.test.ts` | 5 | Every file named in this document, the README and `DEPLOY.md` exists, the README's project layout is complete, and this table has every test file and adds up |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **247 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **265 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 

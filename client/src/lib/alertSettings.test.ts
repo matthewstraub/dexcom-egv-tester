@@ -31,6 +31,7 @@ describe("deviceSettings", () => {
         ["High", { value: "250 mg/dL", notes: ["after 1h", "repeats after 2h"] }, { value: "300 mg/dL", notes: [] }], ["Rising fast", { value: "Off", notes: [] }, null],
         ["Falling fast", { value: "3 mg/dL/min", notes: ["below 100"] }, null], ["Signal loss", { value: "20 min", notes: [] }, null],
       ].map(([label, ...values]) => ({ label, values: values.map((v) => v ?? { value: "–", notes: [] }) })),
+      settings: [...everyday.alertSettings].reverse().flatMap((s) => (s.alertName === "high" ? [s, setting("high", 300, "mg/dL")] : [s])),
     });
   });
 
