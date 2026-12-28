@@ -38,6 +38,7 @@ function withFingerOn(chart: ReactElement<any, any>) {
 const { EgvChart } = await import("./EgvChart");
 const { AverageDayChart } = await import("./AverageDayChart");
 const { CompareChart } = await import("./CompareView");
+const { EachDayChart } = await import("./EachDayChart");
 
 /** Four days of highs and lows, the last three hours of them live. */
 const records = Array.from({ length: 384 }, (_, i) => {
@@ -77,6 +78,12 @@ describe("a chart that has been told to finish, as the PNG export does", () => {
   it("shows the whole average day, with the limits still dashed", () => {
     expect(draw(averageDay, true)).toEqual({ clippedAreas: 6, lines: ["0px 0px"], limits: ["4 4"] });
     expect(draw(averageDay, false)).toEqual({ clippedAreas: 0, lines: ["solid"], limits: ["4 4"] });
+  });
+
+  it("shows each day at once, so there's nothing to finish", () => {
+    const eachDay = createElement(EachDayChart, props);
+    expect(draw(eachDay, true)).toEqual({ clippedAreas: 0, lines: ["solid"], limits: ["4 4"] });
+    expect(draw(eachDay, false)).toEqual(draw(eachDay, true));
   });
 
   it("shows both of two periods whole, with the earlier one and the limits still dashed", () => {

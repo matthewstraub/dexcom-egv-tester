@@ -67,6 +67,21 @@ describe("the header of two periods compared", () => {
   });
 });
 
+describe("the header of a chart with a note", () => {
+  const note = "Thick: Sat, Oct 24, 2026  ·  Bright: weekends  ·  Dashed: median of all days";
+
+  it("has it last, just over the chart it's about", () => {
+    const { pieces } = layOutChartHeader({ ...meta, note }, 900, (text) => text.length * 7.2);
+    expect(pieces.slice(-2).map(({ text, x, y }) => [text, x, y])).toEqual([["Range: 1.0 days  ·  288 records (12 live)  ·  Production", 24, 68], [note, 24, 86]]);
+    expect(chartHeaderText(meta).note).toBeNull();
+  });
+
+  it("breaks between its facts on a phone", () => {
+    const { pieces } = layOutChartHeader({ ...meta, note }, 330, (text) => text.length * 7.2);
+    expect(pieces.slice(-3).map(({ text }) => text)).toEqual(["Thick: Sat, Oct 24, 2026", "Bright: weekends", "Dashed: median of all days"]);
+  });
+});
+
 describe("layOutChartHeader", () => {
   const twoWeeks = { ...meta, endDate: "2026-10-27T00:41:00", recordCount: 4019, liveCount: 13 };
   const size = (font: string) => parseFloat(/([\d.]+)px/.exec(font)![1]);
@@ -109,10 +124,11 @@ describe("layOutChartHeader", () => {
     const words = (texts: (string | null)[]) => `${texts.join(" ").match(/[^\s→·]+/g)}`;
     const problems: string[] = [];
     const before = { startDate: "2026-09-29T00:41:00", endDate: "2026-10-13T00:41:00", avgGlucose: 151.6, recordCount: 3987 };
-    for (const title of ["Glucose Timeline", "Average Day", "Two Periods Compared"])
+    const note = "Thick: Sat, Oct 24, 2026  ·  Bright: weekends  ·  Dashed: median of all days";
+    for (const title of ["Glucose Timeline", "Average Day", "Each Day", "Two Periods Compared"])
       for (const timezone of ["utc", "local"] as const)
         for (const avgGlucose of [132.4, null]) {
-          const chart = { ...twoWeeks, title, timezone, avgGlucose, comparedWith: title === "Two Periods Compared" ? before : undefined };
+          const chart = { ...twoWeeks, title, timezone, avgGlucose, comparedWith: title === "Two Periods Compared" ? before : undefined, note: title === "Each Day" ? note : undefined };
           const all = words(Object.values(chartHeaderText(chart)));
           for (let width = 150; width <= 600; width++) {
             const { pieces, scale, height } = layOutChartHeader(chart, width, measure);
