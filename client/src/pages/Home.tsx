@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { trpc } from "@/lib/trpc";
 import { EgvChart } from "@/components/EgvChart";
 import { AverageDayChart } from "@/components/AverageDayChart";
+import { BELOW_EACH_DAY, EachDayChart } from "@/components/EachDayChart";
 import { CompareView, EarlierPicker } from "@/components/CompareView";
 import { EmptyView } from "@/components/EmptyView";
 import { GlucoseStatsTable, STATS_TABLE_HEIGHT, StatsLegend, type StatsGrouping } from "@/components/GlucoseStatsTable";
@@ -75,6 +76,12 @@ const DATA_VIEWS: ReadonlyArray<{ value: DataView; label: string; short?: string
   { value: "alerts", label: "Alerts" },
   { value: "compare", label: "Compare" },
 ];
+/** The two ways to lay every day over one 24-hour clock: how much they vary, or each as a line of its own. */
+type DayDrawing = "bands" | "each";
+const DAY_DRAWINGS: ReadonlyArray<{ value: DayDrawing; label: string }> = [
+  { value: "bands", label: "Bands" },
+  { value: "each", label: "Each day" },
+];
 const ACTIVITY_LAYOUTS: ReadonlyArray<{ value: ActivityLayout; label: string }> = [
   { value: "counts", label: "Counts" },
   { value: "list", label: "List" },
@@ -102,14 +109,14 @@ const BELOW_VIEW: Record<Exclude<DataView, "stats" | "compare">, string> = {
  * main-thread work of rendering several thousand points, which is precisely
  * the stretch a JS-driven indicator would freeze for.
  */
-function DataViewSkeleton({ view, statsBy, days, targets }: { view: Exclude<DataView, "compare">; statsBy: StatsGrouping; days: number | null; targets: GlucoseTargets }) {
+function DataViewSkeleton({ view, statsBy, dayDrawing, days, targets }: { view: Exclude<DataView, "compare">; statsBy: StatsGrouping; dayDrawing: DayDrawing; days: number | null; targets: GlucoseTargets }) {
   const label = days === null ? null : days >= 1 ? String(Math.round(days)) : days.toFixed(1);
   const height = { timeline: 320 + LANE_PX, average: 320, stats: STATS_TABLE_HEIGHT[statsBy], alerts: ACTIVITY_VIEW_HEIGHT }[view];
   return (
     <>
       <Skeleton className="w-full rounded-md" style={{ height }} />
       <div className="grid *:col-start-1 *:row-start-1">
-        <div className={"flex flex-wrap content-start items-center gap-x-2 gap-y-1 mt-4 text-xs font-mono text-muted-foreground " + (view === "stats" ? "" : BELOW_VIEW[view])}>
+        <div className={"flex flex-wrap content-start items-center gap-x-2 gap-y-1 mt-4 text-xs font-mono text-muted-foreground " + (view === "stats" ? "" : view === "average" && dayDrawing === "each" ? BELOW_EACH_DAY : BELOW_VIEW[view])}>
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
           <span>
             Fetching{label ? <> <span className="text-foreground">{label} days</span> of</> : null} EGV data{"\u2026"}
@@ -296,6 +303,7 @@ export default function Home() {
   const [timezone, setTimezone] = useState<TimezoneMode>("local");
   const [view, setView] = useState<DataView>("timeline");
   const [statsBy, setStatsBy] = useState<StatsGrouping>("hour");
+  const [dayDrawing, setDayDrawing] = useState<DayDrawing>("bands");
   const [activityLayout, setActivityLayout] = useState<ActivityLayout>("counts");
   /** The pattern the chart is pointing at. */
   const [shownPattern, setShownPattern] = useState<Finding["kind"] | null>(null);
@@ -546,7 +554,7 @@ export default function Home() {
     const chart = chartRef.current?.finish();
     if (!chart) { toast.error("There's no chart to export in this view"); return; }
     const meta: ChartExportMeta = {
-      title: view === "average" ? "Average Day" : view === "compare" ? "Two Periods Compared" : "Glucose Timeline",
+      title: view === "average" ? (dayDrawing === "each" ? "Each Day" : "Average Day") : view === "compare" ? "Two Periods Compared" : "Glucose Timeline",
       startDate: apiStartDate,
       endDate: apiEndDate,
       timezone,
@@ -558,6 +566,7 @@ export default function Home() {
       comparedWith: view === "compare" && compared
         ? { startDate: earlier.start, endDate: earlier.end, avgGlucose: compared.comparison.before.mean, recordCount: compared.before.length }
         : undefined,
+      note: chartRef.current?.note,
     };
     const success = await exportChartPng(chart, dexcomEnv, meta);
     if (success) toast.success("Chart exported as PNG");
@@ -918,6 +927,7 @@ export default function Home() {
                         <span className="text-xs font-mono text-muted-foreground max-sm:hidden">({tzLabel})</span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        {view === "average" && comparesDays && <SegmentedControl label="Draw" value={dayDrawing} options={DAY_DRAWINGS} onChange={setDayDrawing} />}
                         {view === "stats" && comparesDays && <SegmentedControl label="Group by" value={statsBy} options={STATS_GROUPINGS} onChange={setStatsBy} />}
                         {view === "alerts" && <SegmentedControl label="Show" value={activityLayout} options={ACTIVITY_LAYOUTS} onChange={setActivityLayout} />}
                         {view === "compare" && comparesPeriods && (
@@ -947,7 +957,9 @@ export default function Home() {
                         days={rangeDays!} timezone={timezone} targets={targets} yRange={chartRange}
                       />
                     ) : egvQuery.isFetching ? (
-                      <DataViewSkeleton view={view} statsBy={statsBy} days={rangeDays} targets={targets} />
+                      <DataViewSkeleton view={view} statsBy={statsBy} dayDrawing={dayDrawing} days={rangeDays} targets={targets} />
+                    ) : view === "average" && dayDrawing === "each" ? (
+                      <EachDayChart ref={chartRef} records={egvRecords!} timezone={timezone} targets={targets} yRange={chartRange} spotlight={spotlight} />
                     ) : view === "average" ? (
                       <AverageDayChart ref={chartRef} records={egvRecords!} timezone={timezone} targets={targets} yRange={chartRange} days={rangeDays!} spotlight={spotlight} />
                     ) : view === "stats" ? (

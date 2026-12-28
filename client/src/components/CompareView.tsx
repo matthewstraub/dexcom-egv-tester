@@ -1,7 +1,8 @@
 import { forwardRef, useEffect, useId, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { Area, CartesianGrid, ComposedChart, Customized, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, ComposedChart, Customized, Line, ResponsiveContainer, Tooltip } from "recharts";
 import type { GlucoseTargets, TimezoneMode } from "../../../shared/const";
+import { CLOCK_MARGIN, clockAxes, clockGrid, MEDIAN as NOW, veryLowLine, ZONE_COLORS } from "@/components/clockParts";
 import { BandBar } from "@/components/GlucoseSummaryCard";
 import { PATTERN_COLORS, SpotlightFrames } from "@/components/SpotlightFrames";
 import { TargetBand } from "@/components/TargetBand";
@@ -11,27 +12,25 @@ import { yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
 import type { Change, Comparison } from "@/lib/compare";
 import { clockAhead, describeComparison, periodNames, timeADay, type Frame } from "@/lib/compareWords";
 import { averageDay } from "@/lib/dayProfile";
-import { BAND_COLORS, GLUCOSE_LIMITS as L, getGlucoseColor, parseUtc } from "@/lib/glucose";
+import { BAND_COLORS, getGlucoseColor, parseUtc } from "@/lib/glucose";
 import { formatActivePct, formatShare, GMI_MIN_DAYS, usableReadings, type GlucoseRecord, type GlucoseSummary } from "@/lib/glucoseStats";
 import { targetsOverDay } from "@/lib/targets";
-import { formatHour, formatTimeOfDay } from "@/lib/timezone";
+import { formatTimeOfDay } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import { useFinishableChart, type ChartHandle } from "@/hooks/useFinishableChart";
 
-/** Near-white for the range on the page, like the average day's line, and a quieter dashed one for the period before it. */
-const NOW = "oklch(0.88 0.01 264)";
+/** The range on the page is near-white, like the average day's line, and the period before it a quieter dashed one. */
 const BEFORE = "oklch(0.66 0.03 264)";
 /** Between the lines: which way it went. */
 const GAPS = [
-  { way: "lower", label: "Lower than before", color: "oklch(0.72 0.15 180)" },
-  { way: "higher", label: "Higher than before", color: BAND_COLORS.high },
+  { way: "lower", label: "Lower than before", color: ZONE_COLORS.inRange },
+  { way: "higher", label: "Higher than before", color: ZONE_COLORS.high },
 ] as const;
 /** Highs and lows as in the patterns card. */
 const FRAME_COLORS: Record<Frame["kind"], string> = { high: PATTERN_COLORS.high, low: PATTERN_COLORS.low, average: "oklch(0.75 0.02 264)" };
 
 /** The legend wraps to more rows on smaller screens. Its placeholder has the same room. */
 const LEGEND = "mt-4 min-h-20.5 sm:min-h-9.5";
-const EVERY_THREE_HOURS = Array.from({ length: 9 }, (_, i) => i * 180);
 
 type Records = ReadonlyArray<GlucoseRecord>;
 const newestOf = (records: Records) => usableReadings(records).reduce((newest, { time }) => Math.max(newest, time), 0);
@@ -81,29 +80,13 @@ export const CompareChart = forwardRef<ChartHandle, CompareChartProps>(function 
     <div>
       <div className="h-80 w-full" ref={box}>
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={points} margin={{ top: 8, right: 22, left: 0, bottom: 0 }}>
-            <CartesianGrid
-              strokeDasharray="3 3"
-              stroke="oklch(0.25 0.02 264)"
-              strokeOpacity={0.5}
-              verticalCoordinatesGenerator={({ offset }) => EVERY_THREE_HOURS.map((minute) => offset.left! + (offset.width! * minute) / 1440)}
-            />
+          <ComposedChart data={points} margin={{ ...CLOCK_MARGIN, top: 8 }}>
+            {clockGrid()}
             <Customized component={TargetBand} spans={spans} id={bandId} />
             {/* Always two, even with nothing to frame (see SpotlightFrames). */}
             {[frames[0], frames[1]].map((frame, i) => <Customized key={i} component={SpotlightFrames} color={frame && FRAME_COLORS[frame.kind]} stretches={frame?.hours} />)}
-            <ReferenceLine y={L.veryLow} stroke={BAND_COLORS.low} strokeDasharray="4 4" strokeOpacity={0.4} />
-            <XAxis
-              dataKey="minute"
-              type="number"
-              domain={[0, 1440]}
-              ticks={EVERY_THREE_HOURS}
-              interval="equidistantPreserveStart"
-              tickFormatter={(minute) => formatHour(minute / 60, timezone)}
-              stroke="oklch(0.45 0.02 264)"
-              tick={{ fontSize: 11, fontFamily: "Fira Code" }}
-              height={30}
-            />
-            <YAxis domain={[lo, hi]} ticks={yAxisTicks(lo, hi)} stroke="oklch(0.45 0.02 264)" tick={{ fontSize: 11, fontFamily: "Fira Code" }} />
+            {veryLowLine()}
+            {clockAxes(timezone, { domain: [lo, hi], ticks: yAxisTicks(lo, hi) })}
             <Tooltip
               content={({ active, payload }) => {
                 const p = payload?.[0]?.payload as Point | undefined;

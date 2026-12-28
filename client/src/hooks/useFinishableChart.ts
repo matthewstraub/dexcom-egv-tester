@@ -4,6 +4,8 @@ import { flushSync } from "react-dom";
 export interface ChartHandle {
   /** Finish drawing the chart, at once, and return its box. Null if it has nothing to draw. */
   finish(): HTMLDivElement | null;
+  /** For the PNG's header: what its lines are, which the legend says on the page. */
+  note?: string;
 }
 
 /**
@@ -19,19 +21,20 @@ export interface ChartHandle {
  * every series. After `finish()` the animation stays off until `data` changes:
  * turned back on for the same data, Recharts would draw it all in again.
  */
-export function useFinishableChart(ref: ForwardedRef<ChartHandle>, data: unknown) {
+export function useFinishableChart(ref: ForwardedRef<ChartHandle>, data: unknown, note?: string) {
   const box = useRef<HTMLDivElement>(null);
   const [finished, setFinished] = useState<unknown>(null);
   useImperativeHandle(
     ref,
     () => ({
+      note,
       finish() {
         // Drawn before this returns, so the caller can copy the result.
         flushSync(() => setFinished(data));
         return box.current;
       },
     }),
-    [data]
+    [data, note]
   );
   return { box, animate: finished !== data };
 }

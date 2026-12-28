@@ -176,11 +176,13 @@ export interface ChartExportMeta {
   env: string;
   /** The earlier period, when the chart shows two. Its line is the dashed one. */
   comparedWith?: { startDate: string; endDate: string; avgGlucose: number; recordCount: number };
+  /** What the chart's lines are, if its title doesn't say it all. */
+  note?: string;
 }
 
 /** Between the PNG header's two dates, and between its other facts. Its lines can break at these. */
 const ARROW = "  \u2192  ";
-const DOT = "  \u00B7  ";
+export const DOT = "  \u00B7  ";
 
 /**
  * The text lines of the PNG header. The window arrives as UTC without a "Z"
@@ -206,6 +208,7 @@ export function chartHeaderText(meta: ChartExportMeta) {
       `${meta.recordCount.toLocaleString()} ${before ? `and ${before.recordCount.toLocaleString()} ` : ""}records${meta.liveCount ? ` (${meta.liveCount} live)` : ""}`,
       meta.env === "production" ? "Production" : "Sandbox",
     ].join(DOT),
+    note: meta.note ?? null,
   };
 }
 
@@ -219,9 +222,10 @@ const HEADER_FONTS = {
 /**
  * Where each piece of the PNG header goes on a chart `width` wide. With enough
  * room that's three lines: the title, with the average at the far right, then
- * the dates, then the counts. On a phone the average moves under the title, and
- * the other two break between facts, never inside one. Where one fact alone is
- * too wide, as a UTC date is at 320px, `scale` is how much smaller to draw it all.
+ * the dates, then the counts, and one more for a note. On a phone the average
+ * moves under the title, and the others break between facts, never inside one.
+ * Where one fact alone is too wide, as a UTC date is at 320px, `scale` is how
+ * much smaller to draw it all.
  */
 export function layOutChartHeader(
   meta: ChartExportMeta,
@@ -264,7 +268,8 @@ export function layOutChartHeader(
   }
   y += 22;
   const windows = [text.window, text.earlier].flatMap((line) => (line === null ? [] : wrap(line, ARROW, ARROW.trimEnd())));
-  for (const line of [...windows, ...wrap(text.stats, DOT)]) {
+  const facts = [text.stats, text.note].flatMap((line) => (line === null ? [] : wrap(line, DOT)));
+  for (const line of [...windows, ...facts]) {
     pieces.push({ text: line, x: HEADER_PADDING, y, font: HEADER_FONTS.details, fill: "#565f89" });
     y += 18;
   }
