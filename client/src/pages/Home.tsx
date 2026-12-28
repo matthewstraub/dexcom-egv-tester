@@ -14,6 +14,8 @@ import { LiveGlucoseCard } from "@/components/LiveGlucoseCard";
 import { ChartRangeControl } from "@/components/ChartRangeControl";
 import { TargetControl } from "@/components/TargetControl";
 import { GlucoseSummaryCard } from "@/components/GlucoseSummaryCard";
+import { PatternsCard } from "@/components/PatternsCard";
+import { SpotlightKey } from "@/components/SpotlightFrames";
 import { LANE_PX } from "@/components/ActivityLane";
 import { ACTIVITY_VIEW_HEIGHT, ActivityView, type ActivityLayout } from "@/components/ActivityView";
 import { AlertSettingsCard } from "@/components/AlertSettingsCard";
@@ -24,6 +26,8 @@ import { parseUtc } from "@/lib/glucose";
 import { summarizeGlucose } from "@/lib/glucoseStats";
 import { PROFILE_MIN_DAYS } from "@/lib/dayProfile";
 import { mergeLiveReadings } from "@/lib/mergeLiveReadings";
+import { findPatterns, PATTERNS_MIN_DAYS } from "@/lib/patterns";
+import { describePatterns, type Finding } from "@/lib/patternWords";
 import { DEFAULT_WINDOW_HOURS, MAX_WINDOW_DAYS, RANGE_PRESETS, hoursBefore, lastHoursWindow } from "@/lib/queryWindow";
 import { JsonViewer } from "@/components/JsonViewer";
 import {
@@ -289,6 +293,9 @@ export default function Home() {
   const [view, setView] = useState<DataView>("timeline");
   const [statsBy, setStatsBy] = useState<StatsGrouping>("hour");
   const [activityLayout, setActivityLayout] = useState<ActivityLayout>("counts");
+  /** The pattern the chart is pointing at. */
+  const [shownPattern, setShownPattern] = useState<Finding["kind"] | null>(null);
+  const viewsTop = useRef<HTMLDivElement>(null);
 
   const localAbbr = getLocalTimezoneAbbr();
   const localName = getLocalTimezoneName();
@@ -470,6 +477,7 @@ export default function Home() {
     if (start >= end) { toast.error("Start date must be before end date"); return; }
     const diffDays = (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24);
     if (diffDays > MAX_WINDOW_DAYS) { toast.error(`Date range is ${diffDays.toFixed(1)} days. Dexcom API maximum is ${MAX_WINDOW_DAYS} days.`); return; }
+    setShownPattern(null);
     // The alert settings aren't tied to a window, so new dates alone wouldn't fetch them again.
     void devicesQuery.refetch({ cancelRefetch: false });
     // React Query fetches by itself only when the window changes or the query is
@@ -590,6 +598,22 @@ export default function Home() {
     : null;
 
   const comparesDays = rangeDays !== null && rangeDays >= PROFILE_MIN_DAYS;
+  const hasPatterns = rangeDays !== null && rangeDays >= PATTERNS_MIN_DAYS;
+  const findings = useMemo(() => {
+    const patterns = hasPatterns && egvRecords?.length ? findPatterns(egvRecords, { start: apiStartDate, end: apiEndDate }, targets) : null;
+    return patterns && describePatterns(patterns, targets, timezone);
+  }, [hasPatterns, egvRecords, apiStartDate, apiEndDate, targets, timezone]);
+  const spotlight = findings?.find((f) => f.kind === shownPattern)?.spotlight ?? null;
+  /** The one with a frame in the current view. The average day has none for the best day, nor do the statistics and alerts for any. */
+  const framedPattern = spotlight && (view === "timeline" || (view === "average" && spotlight.hours.length > 0)) ? shownPattern : null;
+  /** Point at a pattern on the chart that shows it best, or stop. */
+  const handleShowPattern = (kind: Finding["kind"]) => {
+    if (kind === framedPattern) return setShownPattern(null);
+    setShownPattern(kind);
+    setView(kind === "best" ? "timeline" : "average");
+    // To the top of the card, not the card: when that's taller than the screen, "nearest" would show its bottom.
+    viewsTop.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  };
 
   return (
     <div className="min-h-screen bg-background">
@@ -857,11 +881,12 @@ export default function Home() {
 
             {(egvQuery.isFetching || recordCount > 0) && (
               // The summary leads, except on a phone: there it fills a screen by
-              // itself, so the chart goes first.
-              <div className="flex flex-col-reverse gap-6 sm:flex-col">
-                {egvQuery.isFetching ? <GlucoseSummaryCard summary={null} targets={targets} /> : summary && <GlucoseSummaryCard summary={summary} targets={targets} />}
+              // itself, so the chart goes first, and the patterns with it.
+              <div className="flex flex-col gap-6">
+                {egvQuery.isFetching ? <GlucoseSummaryCard summary={null} targets={targets} className="max-sm:order-last" /> : summary && <GlucoseSummaryCard summary={summary} targets={targets} className="max-sm:order-last" />}
                 <Card className="bg-card border-border">
-                  <CardHeader>
+                  {/* Scrolled to, it stays clear of the page's header. */}
+                  <CardHeader ref={viewsTop} className="scroll-mt-42 lg:scroll-mt-24">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <SegmentedControl label="View" value={view} options={DATA_VIEWS} onChange={setView} />
@@ -881,7 +906,7 @@ export default function Home() {
                     ) : egvQuery.isFetching ? (
                       <DataViewSkeleton view={view} statsBy={statsBy} days={rangeDays} targets={targets} />
                     ) : view === "average" ? (
-                      <AverageDayChart ref={chartRef} records={egvRecords!} timezone={timezone} targets={targets} yRange={chartRange} days={rangeDays!} />
+                      <AverageDayChart ref={chartRef} records={egvRecords!} timezone={timezone} targets={targets} yRange={chartRange} days={rangeDays!} spotlight={spotlight} />
                     ) : view === "stats" ? (
                       <GlucoseStatsTable records={egvRecords!} timezone={timezone} targets={targets} by={statsBy} />
                     ) : view === "alerts" ? (
@@ -894,7 +919,7 @@ export default function Home() {
                       </>
                     ) : (
                       <>
-                        <EgvChart ref={chartRef} records={egvRecords!} timezone={timezone} targets={targets} yRange={chartRange} activity={activity} />
+                        <EgvChart ref={chartRef} records={egvRecords!} timezone={timezone} targets={targets} yRange={chartRange} activity={activity} spotlight={spotlight} />
                         {/* Same height as the placeholder's, with or without the live entry. */}
                         <div className={"flex flex-wrap content-start items-center gap-x-4 gap-y-1.5 mt-4 text-xs font-mono text-muted-foreground " + BELOW_VIEW.timeline}>
                           <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 shrink-0 bg-[oklch(0.75_0.15_60)]" /><span>{targets.night ? `Limits ${targets.day.low} / ${targets.day.high}, night ${targets.night.low} / ${targets.night.high}` : `${targets.day.low} / ${targets.day.high} mg/dL thresholds`}</span></div>
@@ -904,6 +929,7 @@ export default function Home() {
                           {liveCount > 0 && (
                             <div className="flex items-center gap-1.5"><div className="w-4 shrink-0 border-t-2 border-dashed border-[oklch(0.72_0.15_180)]" /><span>Live (Dexcom Share)</span></div>
                           )}
+                          {spotlight && spotlight.spans.length > 0 && <SpotlightKey spotlight={spotlight} />}
                         </div>
                       </>
                     )}
@@ -924,6 +950,9 @@ export default function Home() {
                     )}
                   </CardContent>
                 </Card>
+                {hasPatterns && (egvQuery.isFetching || findings) && (
+                  <PatternsCard findings={egvQuery.isFetching ? null : findings} days={rangeDays!} isG7App={devices.some((device) => device.isG7App)} shown={framedPattern} onShow={handleShowPattern} />
+                )}
               </div>
             )}
 

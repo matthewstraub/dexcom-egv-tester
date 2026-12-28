@@ -17,9 +17,11 @@ import { GLUCOSE_LIMITS, getGlucoseColor, TREND_ARROWS } from "@/lib/glucose";
 import { drawTimings, yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
 import { targetFinder, targetSpans } from "@/lib/targets";
 import { useFinishableChart, type ChartHandle } from "@/hooks/useFinishableChart";
+import { SpotlightFrames } from "@/components/SpotlightFrames";
 import { TargetBand } from "@/components/TargetBand";
 import { ActivityLane, LANE_PX, LaneTip, MarkLines, type LanePick, type LaneTipHandle } from "@/components/ActivityLane";
 import type { Activity } from "@/lib/activity";
+import type { Spotlight } from "@/lib/patternWords";
 
 /** Excursion shading, in the colours of high and low readings. */
 const SHADES = [{ side: "high", color: "oklch(0.75 0.15 60)", opacity: 0.35 }, { side: "low", color: "oklch(0.65 0.25 25)", opacity: 0.45 }] as const;
@@ -47,9 +49,11 @@ interface EgvChartProps {
   yRange?: ChartRange;
   /** Alerts and logged events for the lane under the plot, oldest first. Without them there's no lane. */
   activity?: Activity;
+  /** A pattern to point at, each time it happened, or the best day. */
+  spotlight?: Spotlight | null;
 }
 
-export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart({ records, timezone, targets, yRange = CHART_RANGE_DEFAULT, activity }, ref) {
+export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart({ records, timezone, targets, yRange = CHART_RANGE_DEFAULT, activity, spotlight }, ref) {
   // Official and live readings are drawn as separate series: `value` (solid)
   // and `liveValue` (dashed). The last official point carries both, so the
   // dashed line picks up exactly where the solid one ends.
@@ -128,6 +132,7 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
             strokeOpacity={0.5}
           />
           <Customized component={TargetBand} spans={spans} id={bandId} />
+          <Customized component={SpotlightFrames} kind={spotlight?.kind} stretches={spotlight?.spans} />
           {/* Urgent low */}
           <ReferenceLine
             y={GLUCOSE_LIMITS.veryLow}
