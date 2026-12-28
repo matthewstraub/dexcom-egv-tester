@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import type { GlucoseTargets, TimezoneMode } from "../../../shared/const";
+import { SpotlightFrames, SpotlightKey } from "@/components/SpotlightFrames";
 import { TargetBand } from "@/components/TargetBand";
 import { useNow } from "@/hooks/useNow";
 import { yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
@@ -19,6 +20,7 @@ import { averageDay, PROFILE_STEADY_DAYS, wallClock, type DayPoint } from "@/lib
 import { NOT_IN_PNG } from "@/lib/export";
 import { BAND_COLORS, GLUCOSE_LIMITS as L, getGlucoseColor } from "@/lib/glucose";
 import { usableReadings, type GlucoseRecord } from "@/lib/glucoseStats";
+import type { Spotlight } from "@/lib/patternWords";
 import { targetsOverDay } from "@/lib/targets";
 import { formatHour, formatTimeOfDay } from "@/lib/timezone";
 import { useFinishableChart, type ChartHandle } from "@/hooks/useFinishableChart";
@@ -50,6 +52,8 @@ interface AverageDayChartProps {
   yRange: ChartRange;
   /** Length of the range in days, for the note about short ones. */
   days: number;
+  /** A pattern to point at. */
+  spotlight?: Spotlight | null;
 }
 
 /**
@@ -57,7 +61,7 @@ interface AverageDayChartProps {
  * like at each time of day, and how much it varies.
  */
 export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(function AverageDayChart(
-  { records, timezone, targets, yRange, days },
+  { records, timezone, targets, yRange, days, spotlight },
   ref
 ) {
   const points = useMemo(() => averageDay(records, timezone), [records, timezone]);
@@ -94,6 +98,7 @@ export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(fun
               verticalCoordinatesGenerator={({ offset }) => EVERY_THREE_HOURS.map((minute) => offset.left! + (offset.width! * minute) / 1440)}
             />
             <Customized component={TargetBand} spans={spans} id={bandId} />
+            <Customized component={SpotlightFrames} kind={spotlight?.kind} stretches={spotlight?.hours} />
             <ReferenceLine y={L.veryLow} stroke={BAND_COLORS.low} strokeDasharray="4 4" strokeOpacity={0.4} />
             <XAxis
               dataKey="minute"
@@ -194,6 +199,7 @@ export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(fun
             <span>{label}</span>
           </div>
         ))}
+        {spotlight && spotlight.hours.length > 0 && <SpotlightKey spotlight={spotlight} />}
       </div>
       {/* Two lines on a phone even when one would do, so the loading placeholder always matches. */}
       <p className="mt-2 text-[10px] font-mono text-muted-foreground max-sm:min-h-7.5">

@@ -8,9 +8,10 @@ import {
   type GlucoseSummary,
 } from "@/lib/glucoseStats";
 import { describeHours } from "@/lib/targets";
+import { cn } from "@/lib/utils";
 
 /** "24 hours", "3 days", "2.5 days". */
-function describeWindow(ms: number): string {
+export function describeWindow(ms: number): string {
   const hours = ms / 3_600_000;
   if (hours < 48) return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} hours`;
   const days = hours / 24;
@@ -87,14 +88,14 @@ function DayAndNight({ summary, day, night }: { summary: GlucoseSummary | null; 
  * same layout, so the page doesn't jump when the numbers arrive. Like every
  * placeholder on the EGV tab, it animates opacity only (DOCUMENTATION.md §7.3).
  */
-export function GlucoseSummaryCard({ summary, targets }: { summary: GlucoseSummary | null; targets: GlucoseTargets }) {
+export function GlucoseSummaryCard({ summary, targets, className }: { summary: GlucoseSummary | null; targets: GlucoseTargets; className?: string }) {
   const loading = summary === null;
   const s = summary;
   const gapNote = s && s.longestGapMs > 1.5 * READING_INTERVAL_MS ? `longest gap ${formatDuration(s.longestGapMs)}` : "no gaps";
   const { day, night } = targets;
 
   return (
-    <Card className="bg-card border-border">
+    <Card className={cn("bg-card border-border", className)}>
       <CardHeader>
         <CardTitle className="text-base">
           Summary

@@ -14,6 +14,7 @@ The whole site sits behind a password. A **viewer** password opens the EGV Data 
 - **A target range admins can set for everyone**, 80–180 mg/dL to start with, and a different one at night if wanted. The charts and every percentage follow it.
 - **Glucose timeline chart** with a vertical range admins can set for everyone, target-range shading, low/high/urgent-low thresholds, highs and lows filled in, and trend arrows and rate-of-change on hover.
 - **Average day and statistics** in the same card, for ranges of 3 days or more — every day laid over one 24-hour clock, with the median, shaded bands for how much it varies and a line at the current time, and time in range, average and spread by hour or weekday.
+- **Patterns in plain words**, for ranges of 7 days or more — when highs and lows keep coming back, such as "High on most evenings, 7–9 PM", on how many days and which ones, and the best day. Each can be pointed out on the chart.
 - **Alerts and logged events** — the alerts the Dexcom app raised, and the insulin and fingersticks logged in it, in a lane under the timeline and in a view of their own: how often each comes and when in the day, or a list. Where there are none it says why, such as a limit that was never reached. Below them, the alert limits set on the device. Which entries Dexcom passes on [depends on the app](DOCUMENTATION.md#31-dexcom-api).
 - **UTC / local timezone toggle** applied consistently across inputs, axis labels, tooltips and exports. Dates are always converted to UTC before hitting the API.
 - **Raw response viewer** with syntax highlighting, so you can see exactly what Dexcom returned.
@@ -81,8 +82,8 @@ Without a `DATABASE_URL` the app still boots, but the EGV Data tab stays disable
 ```
 client/src/
   pages/            Home (tabs), NotFound
-  components/       EgvChart, TargetBand, ActivityLane, AverageDayChart, GlucoseStatsTable, ActivityView, GlucoseSummaryCard, AlertSettingsCard, LiveGlucoseCard, SegmentedControl, TargetControl, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
-  lib/              timezone, export, glucose, targets, glucoseStats, dayProfile, activity, alertSettings, whyEmpty, mergeLiveReadings, chartAxis, queryWindow, trpc, utils
+  components/       EgvChart, TargetBand, ActivityLane, AverageDayChart, GlucoseStatsTable, ActivityView, GlucoseSummaryCard, PatternsCard, SpotlightFrames, AlertSettingsCard, LiveGlucoseCard, SegmentedControl, TargetControl, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
+  lib/              timezone, export, glucose, targets, glucoseStats, dayProfile, patterns, patternWords, activity, alertSettings, whyEmpty, mergeLiveReadings, chartAxis, queryWindow, trpc, utils
   hooks/            useFinishableChart, useNow, useComposition, useMobile, usePersistFn
 server/
   dexcom.ts         Dexcom service layer: tokens, refresh, API calls

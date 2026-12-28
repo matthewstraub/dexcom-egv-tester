@@ -1,13 +1,13 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.23  
-**Last Updated**: December 27, 2026
+**Version**: 2.24  
+**Last Updated**: December 28, 2026
 
 ---
 
 ## 1. Overview
 
-The Dexcom EGV Tester is a full-stack web application designed to authenticate with the Dexcom CGM (Continuous Glucose Monitor) API via OAuth2 and retrieve Estimated Glucose Values (EGVs). It provides a developer-focused interface for testing both the Dexcom Sandbox and Production API environments, visualizing glucose data as a timeline, an average day and statistics by hour or weekday, showing the alerts and logged events that go with it, and exporting results in multiple formats.
+The Dexcom EGV Tester is a full-stack web application designed to authenticate with the Dexcom CGM (Continuous Glucose Monitor) API via OAuth2 and retrieve Estimated Glucose Values (EGVs). It provides a developer-focused interface for testing both the Dexcom Sandbox and Production API environments, visualizing glucose data as a timeline, an average day and statistics by hour or weekday, saying in words what keeps happening, showing the alerts and logged events that go with it, and exporting results in multiple formats.
 
 The whole application sits behind a sign-in with two roles (§7.8): a **viewer** password opens the EGV Data tab and the live reading, and an **admin** password also opens Connect and API Info. It remains single-tenant: one set of OAuth tokens is stored per environment (Sandbox and Production), so the last admin to authenticate "owns" the active connection.
 
@@ -240,9 +240,11 @@ The table below maps each significant file to its responsibility in the applicat
 | `shared/const.ts` | Shared constants — Dexcom base URLs, environment types, timezone mode type, and the default chart range and targets with the bounds each must stay within |
 | `shared/dexcomActivity.ts` | The shape of Dexcom's alert, event and device records, as its documentation describes them |
 | `client/src/main.tsx` | tRPC client — sends the calls the page works without outside the request batch (§7.7), and sends the browser to sign-in on a `401` |
-| `client/src/pages/Home.tsx` | Main UI — live card, tabbed interface (Connect, EGV Data, API Info) with the admin-only tabs locked for viewers, environment and timezone toggles, quick ranges and date inputs, the card that switches between the timeline, average day, statistics and alerts, with its loading placeholder (§7.3), export buttons, sign-out |
+| `client/src/pages/Home.tsx` | Main UI — live card, tabbed interface (Connect, EGV Data, API Info) with the admin-only tabs locked for viewers, environment and timezone toggles, quick ranges and date inputs, the card that switches between the timeline, average day, statistics and alerts, with its loading placeholder and what the patterns card points at on it (§7.3), export buttons, sign-out |
 | `client/src/components/LiveGlucoseCard.tsx` | Current-reading card above the tabs (§7.7) |
 | `client/src/components/GlucoseSummaryCard.tsx` | Summary of the fetched range — average, GMI, variability, sensor coverage and the time-in-range bar, with day and night on their own when the night has its own target — and its own loading placeholder (§7.3) |
+| `client/src/components/PatternsCard.tsx` | What repeats in the range, in words: a tile each for lows, highs and the best day, with a square for each day, and its loading placeholder (§7.3) |
+| `client/src/components/SpotlightFrames.tsx` | The frames that point at a pattern on the timeline and the average day, their entry in the legend, and the colours they share with the patterns card (§7.3) |
 | `client/src/components/EgvChart.tsx` | Recharts-based glucose timeline chart with target range highlighting, shaded highs and lows, and trend tooltips; live readings are a dashed second series; takes the vertical range as a prop, and the alerts and logged events for the lane under it (§7.3) |
 | `client/src/components/TargetBand.tsx` | The target range behind the timeline and the average day, stepping to the night's where it has its own, and the shapes their shading is clipped to (§7.3) |
 | `client/src/components/ActivityLane.tsx` | The lane of alerts and logged events under the timeline, drawn inside the chart, and the details shown for the mark pointed at (§7.3) |
@@ -256,6 +258,8 @@ The table below maps each significant file to its responsibility in the applicat
 | `client/src/lib/targets.ts` | Which target applies when (§7.3): `targetFinder()` for a reading, `targetSpans()` for a range, `targetsOverDay()` for a 24-hour clock, and `targetsProblem()`, which says why one can't be saved |
 | `client/src/lib/glucoseStats.ts` | The summary's numbers: `summarizeGlucose()`, the goals shown beside them, and how they're formatted; `valueStats()` works out any group of readings, for the summary and the statistics alike (§7.3) |
 | `client/src/lib/dayProfile.ts` | Readings grouped by time of day or weekday: `averageDay()` for the chart, `statsByHour()` and `statsByWeekday()` for the table, and the number of days they need (§7.3) |
+| `client/src/lib/patterns.ts` | `findPatterns()`: the hours at which highs and lows keep coming back, the best day, and how many lows were followed by a high (§7.3) |
+| `client/src/lib/patternWords.ts` | `describePatterns()`: the same as sentences, with a note for each day and what to point at on the charts (§7.3) |
 | `client/src/lib/activity.ts` | Turns Dexcom's alert and event records into what's shown: `alertMarks()` and `eventMarks()`, the counts, and which marks a pointer is on (§7.3) |
 | `client/src/lib/alertSettings.ts` | `deviceSettings()`: which devices are in use, and their alert settings in words (§7.3) |
 | `client/src/lib/whyEmpty.ts` | `whyEmpty()`: why the lane's rows, and the alerts in the counts, have nothing in them (§7.3) |
@@ -283,7 +287,7 @@ A toggle in the header switches between **Sandbox** and **Production** environme
 
 ### 7.2 Timezone Selector
 
-A UTC/Local toggle in the header controls how all dates and times are displayed throughout the application. In UTC mode, all timestamps are shown in ISO 8601 UTC format. In Local mode, timestamps are converted to the user's browser timezone (e.g., EST). The date input fields, chart X-axis labels and chart tooltips all respect this setting, and the average day and the statistics (§7.3) group readings by hour and weekday on the same clock. Regardless of display mode, all dates are converted to UTC before being sent to the Dexcom API.
+A UTC/Local toggle in the header controls how all dates and times are displayed throughout the application. In UTC mode, all timestamps are shown in ISO 8601 UTC format. In Local mode, timestamps are converted to the user's browser timezone (e.g., EST). The date input fields, chart X-axis labels and chart tooltips all respect this setting, and the average day and the statistics (§7.3) group readings by hour and weekday on the same clock. The patterns keep to local days in either mode and only show their hours in UTC (§7.3). Regardless of display mode, all dates are converted to UTC before being sent to the Dexcom API.
 
 ### 7.3 EGV Data Visualization
 
@@ -310,7 +314,7 @@ The tests run without a browser and can't cover any of this. After changing thes
 
 The goals are those of the standard AGP report. Time in range is **not** directly comparable with that report or with Dexcom Clarity: it uses this app's own target (below), the same as the chart, where the clinical consensus uses 70–180 and Clarity uses the targets set in the account. The average, standard deviation, CV and GMI don't depend on a target, so those should agree with Clarity over the same dates.
 
-The summary sits above the chart, except on a phone (under 640px), where it would push the chart a full screen further down, so there the chart comes first.
+The summary sits above the chart and the patterns below it. On a phone (under 640px) the summary would push the chart a full screen further down, so there it comes last, after both.
 
 **Target range**: what counts as in range, 80–180 mg/dL unless an admin has set another, using the target button in the corner of the chart's card. The night can have a target of its own, between two whole hours. Like the vertical range below, it's stored on the server (§4.4) and applies to everyone; a page that's already open picks it up when it's reloaded. The live reading can arrive before the target does, and has no colour until then. It only changes what this app counts as in range, not the alerts in the Dexcom app.
 
@@ -393,7 +397,32 @@ Times of day with no readings stay blank. When the range is under 14 days (`PROF
 
 **Statistics**: a row for each hour of the day, or each weekday from Sunday, with a time-in-range bar, the share of readings in range, low and high, the average, standard deviation, lowest and highest reading, and the number of readings (`statsByHour` and `statsByWeekday`). The last row covers the whole range and matches the summary, since both use `valueStats` in `client/src/lib/glucoseStats.ts`. Low and high appear from 640px and the last four columns from 768px, so the table fits a phone without scrolling sideways. In range is this app's own target here too, so the percentages aren't comparable with Clarity's. A moon marks the hours with the night's target.
 
-**Loading state**: while a query is in flight, the summary and the selected view are each replaced by a placeholder of the same height, in the same order. The summary's keeps its tiles, bar, legend and any lines for day and night. The view's card keeps its header, so the view can be changed during the wait, above a block the size of the chart, its lane included, or of the table or list (`STATS_TABLE_HEIGHT`, `ACTIVITY_VIEW_HEIGHT`), and a status line naming the range being fetched ("Fetching 28 days of EGV data..."). It also reserves the lines below each view (`BELOW_VIEW` in `client/src/pages/Home.tsx`), whose legends and notes wrap to more rows on smaller screens; the statistics' placeholder holds its own legend, hidden, so it always matches. Reserving the space keeps the page from jumping when the real content arrives; change a legend, and check those heights still match.
+**Patterns**: for a range of 7 days or more (`PATTERNS_MIN_DAYS`), a card below the chart says in words what keeps happening. It always answers the same three questions, with a tile each: when there are lows, when there are highs, and which day was best (`client/src/components/PatternsCard.tsx`). For highs, a tile can say:
+
+| The tile says | When |
+|---------------|------|
+| High on most evenings, 7–9 PM | Highs keep coming at those hours, and more than at others (below). "Every", "almost every" (from 80%), "most" (over half), "many" (from 40%), "some" (from 20%) and "a few" sum up the count, which is always given: "Above 180 on 9 of 14 evenings" |
+| High for much of the day | Half of all readings or more are high |
+| High mostly on weekends | At no particular hour, but on a much larger share of weekend days than of weekdays, or the other way round |
+| No pattern to the highs | On three days or more, at different times |
+| Hardly any highs | On one or two days, which it names |
+| No highs | Never for 15 minutes or more |
+
+Under that come up to two remarks: other times of day it keeps happening at, whether it's mostly on weekends or weekdays, whether it has stopped or has happened every day lately (a day with too few readings ends such a run), and how many lows were followed by a high within 2 hours. A row of squares has one for each day, with a gap between weeks: filled when it happened, hollow when too many readings are missing to tell. Every number can be checked against the chart. `patterns.ts` works them out and `patternWords.ts` puts them into sentences, both in `client/src/lib/`.
+
+*How a pattern is found.* A high or low counts from 15 minutes and ends after 15 minutes back in range, as in the international consensus. `findPatterns` tries every stretch of 1 to 4 hours, starting on each half hour, and counts the days with a high in it. The one that stands out the most from other stretches of its length wins, if it stands out enough (a scan statistic, scored as a log-likelihood ratio: 4 for highs and 3 for lows). It takes 3 days with one, out of 5 or more with at least 70% of their readings at those hours. The hours shown are then when those highs usually start and end, to the half hour. Highs within 2 hours of those hours belong to that pattern, coming early or late. What's left is searched again on its own for another, up to three in all.
+
+*Chance.* Where to set that bar is a compromise, settled by trying it on made-up ranges of 14 and 30 days. With highs at random times it still sees a pattern in up to 1 range in 10. For lows it's up to 1 in 4: they matter more, so they need less. A high on half the evenings is found about 9 times in 10 over 14 days when there are few others, and less often among many. When nothing gets past it, the tile still says how many days had one, but names no time.
+
+*The best day* is the full day with the most time in range and, between equals, the smallest standard deviation. Today doesn't count until it's over, nor does a first or last day that the range only covers in part.
+
+*Days are local, even in UTC.* An evening is still an evening when the page shows UTC, so the days and parts of the day always go by this computer's clock, and only the hours are converted: "High on most evenings, 02:00–04:00 UTC".
+
+*Show on chart* puts a frame around a pattern's hours on the average day, or around the best day on the timeline, and says what it is in the chart's legend. The timeline marks each time a pattern happened. The frames go when another range is fetched, and aren't in the PNG (§7.4). `SpotlightFrames` stays in both charts even with nothing to point at: adding a part to a Recharts chart makes it draw every line after it again from the start.
+
+*What it can't say is why.* The G7 phone app doesn't share meals or exercise, so the card says "evenings" and never "after dinner". Like the live card, it says it's not for treatment decisions.
+
+**Loading state**: while a query is in flight, the summary, the selected view and the patterns are each replaced by a placeholder of the same height, in the same order. The summary's keeps its tiles, bar, legend and any lines for day and night. The view's card keeps its header, so the view can be changed during the wait, above a block the size of the chart, its lane included, or of the table or list (`STATS_TABLE_HEIGHT`, `ACTIVITY_VIEW_HEIGHT`), and a status line naming the range being fetched ("Fetching 28 days of EGV data..."). It also reserves the lines below each view (`BELOW_VIEW` in `client/src/pages/Home.tsx`), whose legends and notes wrap to more rows on smaller screens; the statistics' placeholder holds its own legend, hidden, so it always matches. The patterns' tiles are tall enough for nearly all of their texts from 390px up (`TILE` in `client/src/components/PatternsCard.tsx`). A longer one, or a narrower phone, only moves what's below them. Reserving the space keeps the page from jumping when the real content arrives; change a legend, and check those heights still match.
 
 The placeholders' animations are deliberately restricted to `opacity` and `transform` — `animate-pulse` on the placeholders, `animate-spin` on the status icon. This is a constraint, not a style choice. A wide query spends a substantial part of its wait with the main thread blocked (on a 28-day fetch, around 8,000 records, the longest single block measured was ~1.8s), and only compositor-driven properties keep animating through that. An indicator driven by JavaScript, or one animating a property that triggers layout or paint, would freeze during precisely the stretch where feedback matters most. Anything replacing these placeholders should preserve that restriction.
 
@@ -419,7 +448,7 @@ Alerts and logged events are in the timeline's PNG, as its lane. The CSV and JSO
 
 **Touch marks**: touching a chart, or pointing at it, marks the nearest reading with a vertical line and a dot. They go when the mouse leaves the chart, but a finger leaves them behind, even one that was only scrolling past. The box that explains them isn't part of the SVG, so in the image they'd look like part of the data. The export takes them out of its copy, and the page keeps them (`TOUCH_MARKS` in `client/src/lib/export.ts`). It finds them by Recharts' own class names, so `finishedChart.test.ts` checks that they still cover everything a touch adds.
 
-**"Now" line**: the average day's line at the current time is left out as well, since it only means something while the page is open. The export drops any part of a chart that has the `NOT_IN_PNG` class, before it takes the text, so the label goes with the line.
+**"Now" line**: the average day's line at the current time is left out as well, since it only means something while the page is open. The export drops any part of a chart that has the `NOT_IN_PNG` class, before it takes the text, so the label goes with the line. The frame around a pattern (§7.3) is left out the same way, as nothing in the image would say what it is.
 
 ### 7.5 Apple Health Correlations (removed)
 
@@ -598,7 +627,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 299 tests across 25 files:
+There are 357 tests across 27 files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -615,6 +644,7 @@ There are 299 tests across 25 files:
 | `client/src/lib/chartHeader.test.ts` | 8 | The PNG header's text, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset, and its layout: the same as ever on a wide chart, stacked on a phone, nothing overlapping, cut off or missing at any width, and the average coloured by the target |
 | `client/src/lib/glucoseStats.test.ts` | 15 | The summary's numbers: bands, mean, SD, CV, the 14-day rule for GMI, sensor coverage and gaps, and their formatting |
 | `client/src/lib/dayProfile.test.ts` | 16 | Percentiles, the time of day on the clock being shown, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
+| `client/src/lib/patterns.test.ts` | 44 | The patterns: which hours stand out and how they're set, highs at any hour that mustn't count as one, the 15-minute rule, missing readings, a second pattern, nights, the target at the time and clock changes; the best day; and every sentence, with its counts, hours in both timezones, notes and what it points at |
 | `client/src/lib/activity.test.ts` | 18 | Alerts pieced together from Dexcom's records, logged events with their edited and deleted versions, answers that can't be read, the counts, which mark a pointer is on, and keeping icons apart |
 | `client/src/lib/alertSettings.test.ts` | 4 | The alert settings in words, the schedules in force, and which devices count as in use |
 | `client/src/lib/whyEmpty.test.ts` | 14 | What an empty row says: alerts that are off, limits that weren't reached, alerts that wait or haven't come through yet, and only that there were none when the settings or readings leave room for doubt |
@@ -623,12 +653,13 @@ There are 299 tests across 25 files:
 | `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, its touch marks and "Now" line being left out, and the image growing to fit its header |
 | `client/src/components/finishedChart.test.ts` | 8 | On the timeline and the average day: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out. The timeline's lane keeps to the chart's own time axis, and its empty rows say why |
 | `client/src/components/nightTarget.test.ts` | 10 | A target at night: the band steps on the hour on both charts, stays inside the plot and doesn't crowd a phone, every fill is clipped to it, a reading's colour goes by the target at its time in the tooltips and on the live card, the summary gets its day and night lines, and the table marks the night's hours |
+| `client/src/components/PatternsCard.test.ts` | 14 | The patterns card: its three tiles, a square for each day in weeks with dates where there's room, the button, and the placeholder's height; and the frames on both charts, in the right place, inside the plot, marked to stay out of the PNG, and without adding a part to the chart |
 | `client/src/components/ActivityView.test.ts` | 2 | The counts say why an alert has none in place of its numbers, and don't explain what couldn't be loaded |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 | `server/docs.test.ts` | 5 | Every file named in this document, the README and `DEPLOY.md` exists, the README's project layout is complete, and this table has every test file and adds up |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **297 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **355 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 
