@@ -11,6 +11,8 @@ const MIN_OUTLINED_PX = 12;
 interface SpotlightFramesProps {
   /** Both are left out when there's nothing to point at. */
   kind?: Spotlight["kind"];
+  /** Instead of the kind's own. */
+  color?: string;
   /** Stretches of what the chart runs along: minutes of a day, or times. */
   stretches?: Spotlight["hours"];
   // Recharts adds these to anything drawn inside a chart.
@@ -24,12 +26,12 @@ interface SpotlightFramesProps {
  * Keep this in the chart even with nothing to point at. Adding a part to a chart,
  * or taking one out, makes Recharts draw every line after it again from the start.
  */
-export function SpotlightFrames({ kind, stretches, xAxisMap, offset }: SpotlightFramesProps) {
-  if (!kind || !stretches) return null;
+export function SpotlightFrames({ kind, color: ownColor, stretches, xAxisMap, offset }: SpotlightFramesProps) {
+  const color = ownColor ?? (kind && PATTERN_COLORS[kind]);
+  if (!color || !stretches) return null;
   const { left, top, width, height } = offset!;
   const { scale } = Object.values(xAxisMap!)[0]!;
   const x = (value: number) => Math.min(Math.max(scale(value), left), left + width);
-  const color = PATTERN_COLORS[kind];
   return (
     <g className={NOT_IN_PNG} data-spotlight="">
       {stretches.map(({ from, to }) => {

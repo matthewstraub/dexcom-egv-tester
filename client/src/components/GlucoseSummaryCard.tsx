@@ -51,7 +51,7 @@ function Stat({
 }
 
 /** Share of readings in each band, as one bar. */
-function BandBar({ bands, className, label }: { bands: Record<GlucoseBand, number>; className: string; label: string }) {
+export function BandBar({ bands, className, label }: { bands: Record<GlucoseBand, number>; className: string; label: string }) {
   return (
     <div className={"flex w-full gap-px overflow-hidden rounded-full " + className} role="img" aria-label={label + ": " + BANDS.map((b) => `${b.label.toLowerCase()} ${formatShare(bands[b.band])}`).join(", ")}>
       {BANDS.map(({ band }) => bands[band] > 0 && <div key={band} className="h-full" style={{ width: `${bands[band] * 100}%`, background: BAND_COLORS[band] }} />)}

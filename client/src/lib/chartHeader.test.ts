@@ -46,6 +46,27 @@ describe("chartHeaderText", () => {
   });
 });
 
+describe("the header of two periods compared", () => {
+  const compared = { ...meta, title: "Two Periods Compared", endDate: "2026-10-27T00:41:00", recordCount: 4019, comparedWith: { startDate: "2026-09-29T00:41:00", endDate: "2026-10-13T00:41:00", avgGlucose: 151.6, recordCount: 3987 } };
+
+  it("says which line is which, since the image has no legend", () => {
+    const text = chartHeaderText(compared);
+    expect(text.window).toBe("Solid: 2026-10-13 00:41:00.000 UTC  →  2026-10-27 00:41:00.000 UTC");
+    expect(text.earlier).toBe("Dashed: 2026-09-29 00:41:00.000 UTC  →  2026-10-13 00:41:00.000 UTC");
+    expect(chartHeaderText({ ...compared, timezone: "local" }).earlier).toMatch(/^Dashed: 09\/28\/2026, 08:41:00\sPM .* 10\/12\/2026, 08:41:00\sPM$/);
+  });
+
+  it("has the average and the number of readings of both", () => {
+    const text = chartHeaderText(compared);
+    expect(text.avg).toBe("Avg: 132 mg/dL, before 152");
+    expect(text.stats).toBe("Range: 14.0 days each  ·  4,019 and 3,987 records (12 live)  ·  Production");
+  });
+
+  it("says none of that for one period", () => {
+    expect(chartHeaderText(meta)).toMatchObject({ earlier: null, window: expect.stringMatching(/^2026/), avg: "Avg: 132 mg/dL", stats: expect.not.stringMatching(/each|and/) });
+  });
+});
+
 describe("layOutChartHeader", () => {
   const twoWeeks = { ...meta, endDate: "2026-10-27T00:41:00", recordCount: 4019, liveCount: 13 };
   const size = (font: string) => parseFloat(/([\d.]+)px/.exec(font)![1]);
@@ -87,10 +108,11 @@ describe("layOutChartHeader", () => {
   it("overlaps nothing, cuts nothing off and drops nothing, whatever the width", () => {
     const words = (texts: (string | null)[]) => `${texts.join(" ").match(/[^\s→·]+/g)}`;
     const problems: string[] = [];
-    for (const title of ["Glucose Timeline", "Average Day"])
+    const before = { startDate: "2026-09-29T00:41:00", endDate: "2026-10-13T00:41:00", avgGlucose: 151.6, recordCount: 3987 };
+    for (const title of ["Glucose Timeline", "Average Day", "Two Periods Compared"])
       for (const timezone of ["utc", "local"] as const)
         for (const avgGlucose of [132.4, null]) {
-          const chart = { ...twoWeeks, title, timezone, avgGlucose };
+          const chart = { ...twoWeeks, title, timezone, avgGlucose, comparedWith: title === "Two Periods Compared" ? before : undefined };
           const all = words(Object.values(chartHeaderText(chart)));
           for (let width = 150; width <= 600; width++) {
             const { pieces, scale, height } = layOutChartHeader(chart, width, measure);

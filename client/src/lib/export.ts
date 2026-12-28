@@ -174,6 +174,8 @@ export interface ChartExportMeta {
   /** How many of the records are live Dexcom Share readings. */
   liveCount?: number;
   env: string;
+  /** The earlier period, when the chart shows two. Its line is the dashed one. */
+  comparedWith?: { startDate: string; endDate: string; avgGlucose: number; recordCount: number };
 }
 
 /** Between the PNG header's two dates, and between its other facts. Its lines can break at these. */
@@ -187,18 +189,21 @@ const DOT = "  \u00B7  ";
  * start and end by the UTC offset (4 hours in EDT).
  */
 export function chartHeaderText(meta: ChartExportMeta) {
-  const start = new Date(parseUtc(meta.startDate));
-  const end = new Date(parseUtc(meta.endDate));
-  const diffDays = (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24);
+  const before = meta.comparedWith;
+  const window = ({ startDate, endDate }: { startDate: string; endDate: string }) =>
+    [startDate, endDate].map((date) => formatDateTime(new Date(parseUtc(date)), meta.timezone)).join(ARROW);
+  const diffDays = (parseUtc(meta.endDate) - parseUtc(meta.startDate)) / (1000 * 60 * 60 * 24);
   const rangeLabel = diffDays < 1 ? `${(diffDays * 24).toFixed(1)} hours` : `${diffDays.toFixed(1)} days`;
   const tzLabel = meta.timezone === "utc" ? "UTC" : getLocalTimezoneAbbr();
   return {
     title: `${meta.title} (${tzLabel})`,
-    avg: meta.avgGlucose !== null ? `Avg: ${Math.round(meta.avgGlucose)} mg/dL` : null,
-    window: formatDateTime(start, meta.timezone) + ARROW + formatDateTime(end, meta.timezone),
+    avg: meta.avgGlucose !== null ? `Avg: ${Math.round(meta.avgGlucose)} mg/dL${before ? `, before ${Math.round(before.avgGlucose)}` : ""}` : null,
+    // The chart's legend isn't in the image, so these say which line is which.
+    window: (before ? "Solid: " : "") + window(meta),
+    earlier: before ? "Dashed: " + window(before) : null,
     stats: [
-      `Range: ${rangeLabel}`,
-      `${meta.recordCount.toLocaleString()} records${meta.liveCount ? ` (${meta.liveCount} live)` : ""}`,
+      `Range: ${rangeLabel}${before ? " each" : ""}`,
+      `${meta.recordCount.toLocaleString()} ${before ? `and ${before.recordCount.toLocaleString()} ` : ""}records${meta.liveCount ? ` (${meta.liveCount} live)` : ""}`,
       meta.env === "production" ? "Production" : "Sandbox",
     ].join(DOT),
   };
@@ -258,7 +263,8 @@ export function layOutChartHeader(
     });
   }
   y += 22;
-  for (const line of [...wrap(text.window, ARROW, ARROW.trimEnd()), ...wrap(text.stats, DOT)]) {
+  const windows = [text.window, text.earlier].flatMap((line) => (line === null ? [] : wrap(line, ARROW, ARROW.trimEnd())));
+  for (const line of [...windows, ...wrap(text.stats, DOT)]) {
     pieces.push({ text: line, x: HEADER_PADDING, y, font: HEADER_FONTS.details, fill: "#565f89" });
     y += 18;
   }

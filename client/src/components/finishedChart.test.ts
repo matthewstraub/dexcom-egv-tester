@@ -37,6 +37,7 @@ function withFingerOn(chart: ReactElement<any, any>) {
 }
 const { EgvChart } = await import("./EgvChart");
 const { AverageDayChart } = await import("./AverageDayChart");
+const { CompareChart } = await import("./CompareView");
 
 /** Four days of highs and lows, the last three hours of them live. */
 const records = Array.from({ length: 384 }, (_, i) => {
@@ -50,6 +51,7 @@ const records = Array.from({ length: 384 }, (_, i) => {
 const props = { records, timezone: "utc", targets: TARGETS_DEFAULT, yRange: { min: 40, max: 350 } } as const;
 const timeline = createElement(EgvChart, props);
 const averageDay = createElement(AverageDayChart, { ...props, days: 4 });
+const twoPeriods = createElement(CompareChart, { ...props, before: records.slice(0, 192), now: records.slice(192), frames: [], names: { before: "Oct 1–3", now: "Oct 3–5" } });
 
 /** What of a chart is still being drawn in, and how its lines are dashed. */
 function draw(chart: ReactElement, animating: boolean) {
@@ -75,6 +77,11 @@ describe("a chart that has been told to finish, as the PNG export does", () => {
   it("shows the whole average day, with the limits still dashed", () => {
     expect(draw(averageDay, true)).toEqual({ clippedAreas: 6, lines: ["0px 0px"], limits: ["4 4"] });
     expect(draw(averageDay, false)).toEqual({ clippedAreas: 0, lines: ["solid"], limits: ["4 4"] });
+  });
+
+  it("shows both of two periods whole, with the earlier one and the limits still dashed", () => {
+    expect(draw(twoPeriods, true)).toEqual({ clippedAreas: 2, lines: ["0px, 0px", "0px 0px"], limits: ["4 4"] });
+    expect(draw(twoPeriods, false)).toEqual({ clippedAreas: 0, lines: ["5 4", "solid"], limits: ["4 4"] });
   });
 });
 
@@ -140,7 +147,7 @@ describe("a chart that has been touched", () => {
     );
 
   // The names in TOUCH_MARKS are Recharts' own, so an update could change them.
-  it.each([["timeline", timeline], ["average day", averageDay]])("shows nothing new on the %s but the marks the PNG leaves out", (_, chart) => {
+  it.each([["timeline", timeline], ["average day", averageDay], ["comparison", twoPeriods]])("shows nothing new on the %s but the marks the PNG leaves out", (_, chart) => {
     expect(svg(chart, true)).not.toBe(svg(chart, false));
     expect(without(svg(chart, true), TOUCH_MARKS)).toBe(svg(chart, false));
   });

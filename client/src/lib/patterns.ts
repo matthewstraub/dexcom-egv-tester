@@ -271,6 +271,22 @@ function findSide(side: Side, days: number[], readings: ReadonlyArray<Reading>, 
   return { side, patterns, wholeDays: days.map(wholeDay), share: isHigh ? bands.high + bands.veryHigh : bands.low + bands.veryLow, extreme: isHigh ? max : min };
 }
 
+/** How many days it was high, or low, at some hours, of those with enough readings then: a pattern's count, for one found in another period. */
+export function countDays(side: Side, { from, to }: { from: number; to: number }, records: ReadonlyArray<GlucoseRecord>, targets: GlucoseTargets): { times: number; days: number } {
+  const readings = usableReadings(records).sort((a, b) => a.time - b.time);
+  const beyond = episodesOf(side, readings, targets).flat();
+  const count = { times: 0, days: 0 };
+  if (!readings.length) return count;
+  for (let day = midnight(readings[0]!.time, -1); day <= readings.at(-1)!.time; day = midnight(day, 1)) {
+    const [start, end] = [onDay(day, from), onDay(day, to)];
+    // Unlike a pattern's own count, not even one that happened: a day the period only covers in part would then count when it's high, but not when it isn't.
+    if (end <= start || between(readings, start, end).length * READING_INTERVAL_MS < MIN_COVERAGE * (end - start)) continue;
+    count.days++;
+    if (between(beyond, start, end).length >= MIN_READINGS) count.times++;
+  }
+  return count;
+}
+
 /** Everything the patterns card says, or null when there are no readings. */
 export function findPatterns(records: ReadonlyArray<GlucoseRecord>, window: { start: string; end: string }, targets: GlucoseTargets, now = Date.now()): Patterns | null {
   const readings = usableReadings(records).sort((a, b) => a.time - b.time);
