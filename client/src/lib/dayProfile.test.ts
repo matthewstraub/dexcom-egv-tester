@@ -69,11 +69,13 @@ describe("averageDay", () => {
     expect(points[0]).toMatchObject({ count: 2, median: 120 });
   });
 
-  it("gives the middle half and nine in ten of the readings around a time", () => {
+  it("gives the median, the average, the middle half and nine in ten of the readings around a time", () => {
     // 101 days, each with one noon reading: 100, 101, … 200.
     const noon = Array.from({ length: 101 }, (_, i) => at(START + i * DAY + 12 * HOUR, 100 + i));
     const point = averageDay(noon, "utc").find((p) => p.minute === 720)!;
-    expect(point).toMatchObject({ count: 101, median: 150, middleHalf: [125, 175], nineInTen: [105, 195] });
+    expect(point).toMatchObject({ count: 101, mean: 150, median: 150, middleHalf: [125, 175], nineInTen: [105, 195] });
+    // One high reading moves the average, not the median.
+    expect(averageDay([...noon.slice(0, 2), at(START + 2 * DAY + 12 * HOUR, 309)], "utc").find((p) => p.minute === 720)).toMatchObject({ mean: 170, median: 101 });
   });
 
   it("leaves times with no readings empty rather than guessing", () => {
@@ -81,7 +83,7 @@ describe("averageDay", () => {
     const points = averageDay(mornings, "utc");
     expect(points.find((p) => p.minute === 11 * 60)!.median).toBe(120);
     expect(points.find((p) => p.minute === 18 * 60)).toEqual({
-      minute: 1080, count: 0, median: null, middleHalf: null, nineInTen: null,
+      minute: 1080, count: 0, mean: null, median: null, middleHalf: null, nineInTen: null,
     });
   });
 

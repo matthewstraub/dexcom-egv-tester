@@ -25,6 +25,7 @@ export interface DayPoint {
   /** Minutes after midnight, 0–1440. */
   minute: number;
   count: number;
+  mean: number | null;
   median: number | null;
   /** 25th to 75th percentile. */
   middleHalf: [number, number] | null;
@@ -63,13 +64,14 @@ export function averageDay(records: ReadonlyArray<GlucoseRecord>, timezone: Time
       if ((r.minute - from + DAY_MINUTES) % DAY_MINUTES < 2 * REACH_MINUTES) values.push(r.value);
     }
     if (values.length === 0) {
-      points.push({ minute, count: 0, median: null, middleHalf: null, nineInTen: null });
+      points.push({ minute, count: 0, mean: null, median: null, middleHalf: null, nineInTen: null });
       continue;
     }
     values.sort((a, b) => a - b);
     points.push({
       minute,
       count: values.length,
+      mean: values.reduce((sum, v) => sum + v, 0) / values.length,
       median: quantile(values, 0.5),
       middleHalf: [quantile(values, 0.25), quantile(values, 0.75)],
       nineInTen: [quantile(values, 0.05), quantile(values, 0.95)],

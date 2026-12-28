@@ -108,10 +108,10 @@
    * -webkit-touch-callout, so they skip both.
    */
   @supports (-webkit-touch-callout: none) {
-    input[type="datetime-local"] {
+    input:is([type="datetime-local"], [type="date"]) {
       appearance: none;
     }
-    input[type="datetime-local"]::-webkit-date-and-time-value {
+    input:is([type="datetime-local"], [type="date"])::-webkit-date-and-time-value {
       white-space: nowrap;
     }
   }

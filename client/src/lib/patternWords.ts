@@ -41,7 +41,7 @@ const timesInWords = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n
 const median = (values: number[]) => quantile([...values].sort((a, b) => a - b), 0.5);
 
 /** The part of the day a pattern's middle is in, or just "day" when it lasts for much of one. */
-function partOfDay({ from, to }: Pattern): string {
+export function partOfDay({ from, to }: { from: number; to: number }): string {
   const hour = (((from + to) / 2) % DAY_MINUTES) / 60;
   const isNight = hour < 6 || hour >= 22;
   if (to - from > (isNight ? 12 : 8) * 60) return "day";
@@ -65,7 +65,7 @@ function hoursShown({ from, to, turns }: Pattern, timezone: TimezoneMode): { fro
 }
 
 /** "7–10 PM", "10:30 PM–1 AM", or "03:00–06:00 UTC". */
-function formatHours({ from, to }: { from: number; to: number }, timezone: TimezoneMode): string {
+export function formatHours({ from, to }: { from: number; to: number }, timezone: TimezoneMode): string {
   if (to - from >= DAY_MINUTES) return "all day";
   const name = (minute: number) => {
     const text = minute % 60 ? formatTimeOfDay(minute % DAY_MINUTES, timezone) : formatHour((minute % DAY_MINUTES) / 60, timezone);

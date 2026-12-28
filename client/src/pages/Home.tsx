@@ -8,12 +8,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { trpc } from "@/lib/trpc";
 import { EgvChart } from "@/components/EgvChart";
 import { AverageDayChart } from "@/components/AverageDayChart";
+import { CompareView, EarlierPicker } from "@/components/CompareView";
+import { EmptyView } from "@/components/EmptyView";
 import { GlucoseStatsTable, STATS_TABLE_HEIGHT, StatsLegend, type StatsGrouping } from "@/components/GlucoseStatsTable";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { LiveGlucoseCard } from "@/components/LiveGlucoseCard";
 import { ChartRangeControl } from "@/components/ChartRangeControl";
 import { TargetControl } from "@/components/TargetControl";
-import { GlucoseSummaryCard } from "@/components/GlucoseSummaryCard";
+import { describeWindow, GlucoseSummaryCard } from "@/components/GlucoseSummaryCard";
 import { PatternsCard } from "@/components/PatternsCard";
 import { SpotlightKey } from "@/components/SpotlightFrames";
 import { LANE_PX } from "@/components/ActivityLane";
@@ -22,13 +24,15 @@ import { AlertSettingsCard } from "@/components/AlertSettingsCard";
 import { alertMarks, eventMarks, glucoseLookup, readRecords } from "@/lib/activity";
 import { deviceSettings } from "@/lib/alertSettings";
 import { whyEmpty } from "@/lib/whyEmpty";
+import { COMPARE_MIN_DAYS, comparePeriods } from "@/lib/compare";
+import { periodNames } from "@/lib/compareWords";
 import { parseUtc } from "@/lib/glucose";
 import { summarizeGlucose } from "@/lib/glucoseStats";
 import { PROFILE_MIN_DAYS } from "@/lib/dayProfile";
 import { mergeLiveReadings } from "@/lib/mergeLiveReadings";
 import { findPatterns, PATTERNS_MIN_DAYS } from "@/lib/patterns";
 import { describePatterns, type Finding } from "@/lib/patternWords";
-import { DEFAULT_WINDOW_HOURS, MAX_WINDOW_DAYS, RANGE_PRESETS, hoursBefore, lastHoursWindow } from "@/lib/queryWindow";
+import { DEFAULT_WINDOW_HOURS, MAX_WINDOW_DAYS, RANGE_PRESETS, earlierWindow, hoursBefore, lastHoursWindow } from "@/lib/queryWindow";
 import { JsonViewer } from "@/components/JsonViewer";
 import {
   formatDate, formatDateTime, getLocalTimezoneAbbr, getLocalTimezoneName,
@@ -63,12 +67,13 @@ const TAB_TRIGGER_CLS =
   "font-mono text-xs data-[state=active]:bg-card h-auto min-h-8 w-full whitespace-normal py-1.5 leading-tight sm:h-[calc(100%-1px)] sm:w-auto sm:whitespace-nowrap sm:py-1";
 
 /** The ways to look at the fetched readings. One card shows one at a time, starting with the timeline. */
-type DataView = "timeline" | "average" | "stats" | "alerts";
+type DataView = "timeline" | "average" | "stats" | "alerts" | "compare";
 const DATA_VIEWS: ReadonlyArray<{ value: DataView; label: string; short?: string }> = [
   { value: "timeline", label: "Timeline" },
   { value: "average", label: "Average day", short: "Average" },
   { value: "stats", label: "Statistics", short: "Stats" },
   { value: "alerts", label: "Alerts" },
+  { value: "compare", label: "Compare" },
 ];
 const ACTIVITY_LAYOUTS: ReadonlyArray<{ value: ActivityLayout; label: string }> = [
   { value: "counts", label: "Counts" },
@@ -79,8 +84,8 @@ const STATS_GROUPINGS: ReadonlyArray<{ value: StatsGrouping; label: string }> = 
   { value: "weekday", label: "By weekday" },
 ];
 
-/** Height of the lines below each view: its legend, which wraps to more rows on smaller screens, and the average day's note. The statistics' placeholder holds its real legend instead. */
-const BELOW_VIEW: Record<Exclude<DataView, "stats">, string> = {
+/** Height of the lines below each view: its legend, which wraps to more rows on smaller screens, and the average day's note. The statistics' placeholder holds its real legend instead, and the comparison has a placeholder of its own. */
+const BELOW_VIEW: Record<Exclude<DataView, "stats" | "compare">, string> = {
   timeline: "min-h-15 sm:min-h-9.5 lg:min-h-0",
   average: "min-h-24.5 sm:min-h-15.25 lg:min-h-9.75",
   alerts: "min-h-16 sm:min-h-8 lg:min-h-4",
@@ -97,7 +102,7 @@ const BELOW_VIEW: Record<Exclude<DataView, "stats">, string> = {
  * main-thread work of rendering several thousand points, which is precisely
  * the stretch a JS-driven indicator would freeze for.
  */
-function DataViewSkeleton({ view, statsBy, days, targets }: { view: DataView; statsBy: StatsGrouping; days: number | null; targets: GlucoseTargets }) {
+function DataViewSkeleton({ view, statsBy, days, targets }: { view: Exclude<DataView, "compare">; statsBy: StatsGrouping; days: number | null; targets: GlucoseTargets }) {
   const label = days === null ? null : days >= 1 ? String(Math.round(days)) : days.toFixed(1);
   const height = { timeline: 320 + LANE_PX, average: 320, stats: STATS_TABLE_HEIGHT[statsBy], alerts: ACTIVITY_VIEW_HEIGHT }[view];
   return (
@@ -119,15 +124,14 @@ function DataViewSkeleton({ view, statsBy, days, targets }: { view: DataView; st
   );
 }
 
-/** Shown instead of the average day and the statistics when the range is too short to compare days. */
-function NeedsMoreDays({ onLoad, disabled }: { onLoad: () => void; disabled: boolean }) {
+/** Shown instead of a view that compares days or periods when the range is too short for it. */
+function NeedsMoreDays({ view, onLoad, disabled }: { view: DataView; onLoad: () => void; disabled: boolean }) {
   return (
-    <div className="flex h-80 flex-col items-center justify-center gap-3 text-center">
-      <p className="max-w-md text-sm text-muted-foreground">
-        The average day and the statistics compare days with each other, so they need a range of at least {PROFILE_MIN_DAYS} days.
-      </p>
-      <Button variant="outline" size="sm" className="font-mono text-xs" onClick={onLoad} disabled={disabled}>Load 14 days</Button>
-    </div>
+    <EmptyView action="Load 14 days" onAction={onLoad} disabled={disabled}>
+      {view === "compare"
+        ? `Single days differ a lot whatever happens, so comparing two periods takes at least ${COMPARE_MIN_DAYS} days in each.`
+        : `The average day and the statistics compare days with each other, so they need a range of at least ${PROFILE_MIN_DAYS} days.`}
+    </EmptyView>
   );
 }
 
@@ -296,6 +300,8 @@ export default function Home() {
   /** The pattern the chart is pointing at. */
   const [shownPattern, setShownPattern] = useState<Finding["kind"] | null>(null);
   const viewsTop = useRef<HTMLDivElement>(null);
+  /** The day the period to compare with starts on, or null for the one just before the range. */
+  const [earlierFrom, setEarlierFrom] = useState<string | null>(null);
 
   const localAbbr = getLocalTimezoneAbbr();
   const localName = getLocalTimezoneName();
@@ -388,6 +394,7 @@ export default function Home() {
     setStartDate(window.start);
     setEndDate(window.end);
     setPreset(DEFAULT_WINDOW_HOURS);
+    setEarlierFrom(null);
     defaultsAppliedFor.current = null;
   };
 
@@ -539,7 +546,7 @@ export default function Home() {
     const chart = chartRef.current?.finish();
     if (!chart) { toast.error("There's no chart to export in this view"); return; }
     const meta: ChartExportMeta = {
-      title: view === "average" ? "Average Day" : "Glucose Timeline",
+      title: view === "average" ? "Average Day" : view === "compare" ? "Two Periods Compared" : "Glucose Timeline",
       startDate: apiStartDate,
       endDate: apiEndDate,
       timezone,
@@ -548,6 +555,9 @@ export default function Home() {
       recordCount,
       liveCount,
       env: dexcomEnv,
+      comparedWith: view === "compare" && compared
+        ? { startDate: earlier.start, endDate: earlier.end, avgGlucose: compared.comparison.before.mean, recordCount: compared.before.length }
+        : undefined,
     };
     const success = await exportChartPng(chart, dexcomEnv, meta);
     if (success) toast.success("Chart exported as PNG");
@@ -598,6 +608,21 @@ export default function Home() {
     : null;
 
   const comparesDays = rangeDays !== null && rangeDays >= PROFILE_MIN_DAYS;
+  const comparesPeriods = rangeDays !== null && rangeDays >= COMPARE_MIN_DAYS;
+  const earlier = comparesPeriods ? earlierWindow({ start: apiStartDate, end: apiEndDate }, earlierFrom) : { start: "", end: "", date: "", latest: "" };
+  // Only fetched once it's asked for, and after the range itself, so the server handles one long range at a time. It's history, so once is enough.
+  const earlierQuery = trpc.dexcom.egvs.useQuery(
+    { startDate: earlier.start, endDate: earlier.end, env: dexcomEnv },
+    { enabled: view === "compare" && comparesPeriods && recordCount > 0 && !egvQuery.isFetching, staleTime: Infinity, refetchOnWindowFocus: false, retry: false }
+  );
+  const earlierRecords: any[] | undefined = earlierQuery.data && (earlierQuery.data.records ?? []);
+  // Null when there's nothing to compare with, and undefined until both periods are here.
+  const compared = useMemo(() => {
+    if (!earlierRecords || !egvRecords?.length) return undefined;
+    const comparison = comparePeriods({ records: earlierRecords, window: earlier }, { records: egvRecords, window: { start: apiStartDate, end: apiEndDate } }, targets);
+    return comparison && { comparison, before: earlierRecords, now: egvRecords };
+  }, [earlierRecords, egvRecords, earlier.start, earlier.end, apiStartDate, apiEndDate, targets]);
+  const dataStart = dataRange.data?.egvs?.start.systemTime;
   const hasPatterns = rangeDays !== null && rangeDays >= PATTERNS_MIN_DAYS;
   const findings = useMemo(() => {
     const patterns = hasPatterns && egvRecords?.length ? findPatterns(egvRecords, { start: apiStartDate, end: apiEndDate }, targets) : null;
@@ -895,14 +920,32 @@ export default function Home() {
                       <div className="flex flex-wrap items-center gap-2">
                         {view === "stats" && comparesDays && <SegmentedControl label="Group by" value={statsBy} options={STATS_GROUPINGS} onChange={setStatsBy} />}
                         {view === "alerts" && <SegmentedControl label="Show" value={activityLayout} options={ACTIVITY_LAYOUTS} onChange={setActivityLayout} />}
+                        {view === "compare" && comparesPeriods && (
+                          <EarlierPicker
+                            length={describeWindow(rangeDays! * 86_400_000)} from={earlier.date} latest={earlier.latest}
+                            earliest={dataStart ? apiDateToInput(dataStart, "local").slice(0, 10) : null} onChange={setEarlierFrom}
+                          />
+                        )}
                         {isAdmin && view !== "alerts" && <TargetControl targets={targets} />}
-                        {isAdmin && (view === "timeline" || view === "average") && <ChartRangeControl range={chartRange} />}
+                        {isAdmin && view !== "stats" && view !== "alerts" && <ChartRangeControl range={chartRange} />}
                       </div>
                     </div>
                   </CardHeader>
                   <CardContent>
-                    {(view === "average" || view === "stats") && !comparesDays ? (
-                      <NeedsMoreDays onLoad={() => handlePreset(14 * 24)} disabled={egvQuery.isFetching} />
+                    {((view === "average" || view === "stats") && !comparesDays) || (view === "compare" && !comparesPeriods) ? (
+                      <NeedsMoreDays view={view} onLoad={() => handlePreset(14 * 24)} disabled={egvQuery.isFetching} />
+                    ) : view === "compare" && earlierQuery.error && !earlierQuery.isFetching && !egvQuery.isFetching ? (
+                      <EmptyView action="Try again" onAction={() => void earlierQuery.refetch()}>Couldn't load {periodNames(earlier, { start: apiStartDate, end: apiEndDate }).before} to compare with: {earlierQuery.error.message}</EmptyView>
+                    ) : view === "compare" && compared === null && !egvQuery.isFetching ? (
+                      <EmptyView>
+                        There are no readings from {periodNames(earlier, { start: apiStartDate, end: apiEndDate }).before} to compare with.
+                        {dataStart && parseUtc(earlier.end) <= parseUtc(dataStart) ? ` Dexcom's data starts on ${formatDate(dataStart, "local")}, so try a shorter range.` : " Pick another date above."}
+                      </EmptyView>
+                    ) : view === "compare" ? (
+                      <CompareView
+                        ref={chartRef} compared={(!egvQuery.isFetching && compared) || null} before={earlier} now={{ start: apiStartDate, end: apiEndDate }}
+                        days={rangeDays!} timezone={timezone} targets={targets} yRange={chartRange}
+                      />
                     ) : egvQuery.isFetching ? (
                       <DataViewSkeleton view={view} statsBy={statsBy} days={rangeDays} targets={targets} />
                     ) : view === "average" ? (
