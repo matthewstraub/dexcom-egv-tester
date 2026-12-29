@@ -1,8 +1,8 @@
 import { ArrowDown, ArrowUp, Star, type LucideIcon } from "lucide-react";
-import { describeWindow } from "@/components/GlucoseSummaryCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PATTERN_COLORS } from "@/components/SpotlightFrames";
+import { describeWindow } from "@/lib/glucoseStats";
 import type { Finding } from "@/lib/patternWords";
 import { cn } from "@/lib/utils";
 

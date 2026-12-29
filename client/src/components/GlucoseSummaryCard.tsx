@@ -3,35 +3,15 @@ import type { GlucoseTargets } from "../../../shared/const";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BAND_COLORS, bandRange, GLUCOSE_BANDS as BANDS, getGlucoseColor, type GlucoseBand } from "@/lib/glucose";
-import {
-  bandTime, formatActivePct, formatDuration, formatShare, GLUCOSE_GOALS, GMI_MIN_DAYS, READING_INTERVAL_MS,
-  type GlucoseSummary,
-} from "@/lib/glucoseStats";
+import { bandTime, describeWindow, formatDuration, formatShare, summaryStats, type GlucoseSummary, type SummaryStat } from "@/lib/glucoseStats";
 import { describeHours } from "@/lib/targets";
 import { cn } from "@/lib/utils";
-
-/** "24 hours", "3 days", "2.5 days". */
-export function describeWindow(ms: number): string {
-  const hours = ms / 3_600_000;
-  if (hours < 48) return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} hours`;
-  const days = hours / 24;
-  return `${Number.isInteger(days) ? days : days.toFixed(1)} days`;
-}
 
 /**
  * One number and up to two notes, which is what the fixed height fits. It is
  * fixed so the loading placeholder takes exactly the same space.
  */
-function Stat({
-  label, value, unit, notes, color, loading,
-}: {
-  label: string;
-  value?: string;
-  unit?: string;
-  notes: string[];
-  color?: string;
-  loading: boolean;
-}) {
+function Stat({ label, value, unit, notes, color, loading }: SummaryStat & { color?: string; loading: boolean }) {
   return (
     <div className="flex h-26 flex-col gap-1 rounded-md border border-border bg-secondary/30 px-3 py-2.5">
       <span className="text-[11px] font-mono uppercase tracking-wide text-muted-foreground">{label}</span>
@@ -91,7 +71,6 @@ function DayAndNight({ summary, day, night }: { summary: GlucoseSummary | null; 
 export function GlucoseSummaryCard({ summary, targets, className }: { summary: GlucoseSummary | null; targets: GlucoseTargets; className?: string }) {
   const loading = summary === null;
   const s = summary;
-  const gapNote = s && s.longestGapMs > 1.5 * READING_INTERVAL_MS ? `longest gap ${formatDuration(s.longestGapMs)}` : "no gaps";
   const { day, night } = targets;
 
   return (
@@ -104,39 +83,9 @@ export function GlucoseSummaryCard({ summary, targets, className }: { summary: G
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          <Stat
-            label="Average"
-            value={s ? String(Math.round(s.mean)) : undefined}
-            unit="mg/dL"
-            color={s ? getGlucoseColor(s.mean, day) : undefined}
-            notes={[`goal <${GLUCOSE_GOALS.meanBelow}`]}
-            loading={loading}
-          />
-          <Stat
-            label="GMI · est. A1C"
-            value={s ? (s.gmi === null ? "N/A" : `${s.gmi.toFixed(1)}%`) : undefined}
-            notes={[s?.gmi === null ? `needs ${GMI_MIN_DAYS}+ days` : `goal <${GLUCOSE_GOALS.gmiBelow}%`]}
-            loading={loading}
-          />
-          <Stat
-            label="Std deviation"
-            value={s ? String(Math.round(s.sd)) : undefined}
-            unit="mg/dL"
-            notes={[]}
-            loading={loading}
-          />
-          <Stat
-            label="CV · variability"
-            value={s ? `${s.cv.toFixed(1)}%` : undefined}
-            notes={[`goal ≤${GLUCOSE_GOALS.cvAtMost}%`]}
-            loading={loading}
-          />
-          <Stat
-            label="CGM active"
-            value={s ? formatActivePct(s.activePct) : undefined}
-            notes={[`goal ≥${GLUCOSE_GOALS.activeAtLeast}%`, gapNote]}
-            loading={loading}
-          />
+          {summaryStats(s).map((stat, i) => (
+            <Stat key={stat.label} {...stat} color={s && i === 0 ? getGlucoseColor(s.mean, day) : undefined} loading={loading} />
+          ))}
         </div>
 
         <div className="space-y-3">

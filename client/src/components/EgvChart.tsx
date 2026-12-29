@@ -21,6 +21,7 @@ import { SpotlightFrames } from "@/components/SpotlightFrames";
 import { TargetBand } from "@/components/TargetBand";
 import { ActivityLane, LANE_PX, LaneTip, MarkLines, type LanePick, type LaneTipHandle } from "@/components/ActivityLane";
 import type { Activity } from "@/lib/activity";
+import { DOT } from "@/lib/export";
 import type { Spotlight } from "@/lib/patternWords";
 
 /** Excursion shading, in the colours of high and low readings. */
@@ -106,7 +107,9 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
   // new live reading) follow the line at once rather than replaying that
   // delay. A ref, not state: flipping it mustn't re-render 8,000 points.
   const shadingDrawn = useRef(false);
-  const { box, animate } = useFinishableChart(ref, chartData);
+  const { box, animate, fit } = useFinishableChart(ref, chartData, {
+    caption: ["Green band: the target", "Amber and red: above and below it", chartData.some(p => p.source === "share") && "Dashed: live readings", activity && "Rows: alerts and logged events"].filter(Boolean).join(DOT),
+  });
 
   const lanePx = activity ? LANE_PX : 0;
   const tip = useRef<LaneTipHandle>(null);
@@ -124,7 +127,7 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
 
   return (
     <div className="relative w-full" style={{ height: 320 + lanePx }} ref={box}>
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer {...fit}>
         <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
           <CartesianGrid
             strokeDasharray="3 3"

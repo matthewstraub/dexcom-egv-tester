@@ -9,10 +9,11 @@ import { TargetBand } from "@/components/TargetBand";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
-import type { Change, Comparison } from "@/lib/compare";
-import { clockAhead, describeComparison, periodNames, timeADay, type Frame } from "@/lib/compareWords";
+import type { Comparison } from "@/lib/compare";
+import { changeRows, clockAhead, describeComparison, laterName, periodNames, type Frame } from "@/lib/compareWords";
 import { averageDay } from "@/lib/dayProfile";
-import { BAND_COLORS, getGlucoseColor, parseUtc } from "@/lib/glucose";
+import { DOT } from "@/lib/export";
+import { BAND_COLORS, getGlucoseColor } from "@/lib/glucose";
 import { formatActivePct, formatShare, GMI_MIN_DAYS, usableReadings, type GlucoseRecord, type GlucoseSummary } from "@/lib/glucoseStats";
 import { targetsOverDay } from "@/lib/targets";
 import { formatTimeOfDay } from "@/lib/timezone";
@@ -74,12 +75,12 @@ export const CompareChart = forwardRef<ChartHandle, CompareChartProps>(function 
   const spans = useMemo(() => targetsOverDay(targets, timezone, usableReadings(now)), [now, timezone, targets]);
   // Plain characters only, so url(#id) also resolves in the exported PNG.
   const bandId = "compare" + useId().replace(/[^A-Za-z0-9_-]/g, "");
-  const { box, animate } = useFinishableChart(ref, points);
+  const { box, animate, fit } = useFinishableChart(ref, points, { caption: [`Solid: ${names.now}`, `Dashed: ${names.before}`, "Teal: lower than before", "Amber: higher"].join(DOT) });
 
   return (
     <div>
       <div className="h-80 w-full" ref={box}>
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer {...fit}>
           <ComposedChart data={points} margin={{ ...CLOCK_MARGIN, top: 8 }}>
             {clockGrid()}
             <Customized component={TargetBand} spans={spans} id={bandId} />
@@ -141,37 +142,6 @@ function PeriodBar({ name, dates, summary }: { name: string; dates: string; summ
   );
 }
 
-interface Row {
-  label: string;
-  unit?: string;
-  color?: string;
-  change: Change;
-  format: (value: number) => string;
-  /** How far apart they are, or null when they're shown as the same. */
-  apart: string | null;
-  /** Which way is better, if either is. */
-  better?: "more" | "less";
-}
-
-function rowsOf({ inRange, low, high, mean, cv, gmi }: Comparison): Row[] {
-  const share = (label: string, band: "inRange" | "high" | "low", change: Change, better: Row["better"]): Row => ({ label, color: BAND_COLORS[band], change, better, format: formatShare, apart: change.now === change.before ? null : `${timeADay(change)} a day` });
-  /** The difference between the numbers as they're shown, so it adds up. */
-  const number = (label: string, change: Change, digits: number, rest: Partial<Row>): Row => {
-    const apart = Math.abs(Number(change.now.toFixed(digits)) - Number(change.before.toFixed(digits))).toFixed(digits);
-    return { label, change, format: (value) => value.toFixed(digits), apart: Number(apart) ? apart : null, ...rest };
-  };
-  const percent = (value: number) => `${value.toFixed(1)}%`;
-  return [
-    share("In range", "inRange", inRange, "more"),
-    share("High", "high", high, "less"),
-    share("Low", "low", low, "less"),
-    // Lower isn't always better for these two: it can come from lows.
-    number("Average", mean, 0, { unit: "mg/dL" }),
-    ...(gmi ? [number("GMI", gmi, 1, { format: percent })] : []),
-    number("CV", cv, 1, { format: percent, better: "less" }),
-  ];
-}
-
 const HEAD = "h-8 pb-1.5 align-bottom text-[11px] font-normal text-muted-foreground";
 const NUM = "text-right tabular-nums";
 
@@ -185,14 +155,14 @@ function ChangeTable({ comparison, days, later }: { comparison: Comparison | nul
         </tr>
       </thead>
       <tbody>
-        {comparison ? rowsOf(comparison).map(({ label, unit, color, change, format, apart, better }) => {
+        {comparison ? changeRows(comparison).map(({ label, unit, band, change, format, apart, better }) => {
           const isMore = change.now > change.before;
           const Arrow = isMore ? ArrowUp : ArrowDown;
           return (
             <tr key={label} className="h-8 border-b border-border/50">
               <th scope="row" className="text-left font-normal">
                 <span className="flex items-center gap-1.5">
-                  {color && <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: color }} />}
+                  {band && <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: BAND_COLORS[band] }} />}
                   {label}{unit && <span className="text-[10px] text-muted-foreground">{unit}</span>}
                 </span>
               </th>
@@ -242,8 +212,7 @@ export const CompareView = forwardRef<ChartHandle, CompareViewProps>(function Co
   const names = periodNames(before, now);
   const newest = useMemo(() => newestOf(compared?.now ?? []), [compared?.now]);
   const words = compared && describeComparison(compared.comparison, timezone, newest, names);
-  /** A range that's over isn't "now". */
-  const later = Date.now() - parseUtc(now.end) < 86_400_000 ? "Now" : "After";
+  const later = laterName(now);
   return (
     <div className="space-y-5">
       <div className="min-h-38 sm:min-h-18">

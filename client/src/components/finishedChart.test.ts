@@ -15,11 +15,15 @@ vi.setSystemTime(Date.UTC(2026, 9, 5, 15, 32));
 let animate: boolean;
 let touched = false;
 let width = 900;
-vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: () => ({ box: null, animate }) }));
+let fit: object = {};
+/** The size the last chart's container was given. */
+let given: { width?: unknown; height?: unknown; aspect?: unknown };
+vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: () => ({ box: null, animate, fit }) }));
 vi.mock("recharts", async (original) => ({
   ...(await original<typeof import("recharts")>()),
   // The real one measures the page.
-  ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) => {
+  ResponsiveContainer: ({ children, ...size }: { children: ReactElement<{ width: number; height: number }> }) => {
+    given = size;
     const chart = cloneElement(children, { width, height: 320 });
     return touched ? withFingerOn(chart) : chart;
   },
@@ -89,6 +93,15 @@ describe("a chart that has been told to finish, as the PNG export does", () => {
   it("shows both of two periods whole, with the earlier one and the limits still dashed", () => {
     expect(draw(twoPeriods, true)).toEqual({ clippedAreas: 2, lines: ["0px, 0px", "0px 0px"], limits: ["4 4"] });
     expect(draw(twoPeriods, false)).toEqual({ clippedAreas: 0, lines: ["5 4", "solid"], limits: ["4 4"] });
+  });
+});
+
+describe("a chart for a page of paper", () => {
+  it.each([["timeline", timeline], ["average day", averageDay], ["each day", createElement(EachDayChart, props)], ["comparison", twoPeriods]])("is drawn at the size it's asked for: %s", (_, chart) => {
+    fit = { width: 782, aspect: 1.7 };
+    draw(chart, false);
+    expect(given).toEqual(fit);
+    fit = {};
   });
 });
 

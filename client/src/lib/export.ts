@@ -1,5 +1,7 @@
 import type { TargetRange, TimezoneMode } from "../../../shared/const";
+import type { ChartHandle } from "@/hooks/useFinishableChart";
 import { parseUtc } from "./glucose";
+import type { Picture } from "./pdf";
 import { formatDateTime, getLocalTimezoneAbbr } from "./timezone";
 
 interface EgvRecord {
@@ -107,12 +109,12 @@ export function exportCsv(
 }
 
 /**
- * Export the raw API response as a JSON file.
+ * Export a raw API response as a JSON file. `path` is what was asked for, as in "egvs".
  */
-export function exportJson(data: unknown, env: string) {
+export function exportJson(data: unknown, path: string, env: string) {
   const json = JSON.stringify(data, null, 2);
   const blob = new Blob([json], { type: "application/json;charset=utf-8;" });
-  downloadBlob(blob, `dexcom-egvs_${env}_${fileTimestamp()}.json`);
+  downloadBlob(blob, `dexcom-${path}_${env}_${fileTimestamp()}.json`);
 }
 
 /**
@@ -280,12 +282,81 @@ export function layOutChartHeader(
   return { pieces, scale, height: Math.ceil((y - 6) * scale) };
 }
 
+/** A copy of a chart, with its text apart for the canvas to draw. */
+interface ChartCopy {
+  svg: string;
+  labels: ChartText[];
+  width: number;
+  height: number;
+}
+
 /**
- * Export the chart as a PNG image using the SVG inside the chart container.
- * Adds a header with date range, start/end dates, and average glucose.
- *
- * It saves whatever is drawn at that moment, so finish the chart first
- * (`ChartHandle.finish`).
+ * Copy the chart in a box as it's drawn at that moment, on a background. So
+ * finish the chart first (`ChartHandle.finish`). `recolor` changes the colours
+ * named in some text. Null if the box has no chart.
+ */
+function copyChart(box: HTMLDivElement, background: string, recolor = (text: string) => text): ChartCopy | null {
+  const original = box.querySelector("svg");
+  if (!original) return null;
+  const { width, height } = original.getBoundingClientRect();
+  const copy = original.cloneNode(true) as SVGSVGElement;
+  copy.setAttribute("width", String(width));
+  copy.setAttribute("height", String(height));
+
+  copy.querySelectorAll(TOUCH_MARKS).forEach((el) => el.remove());
+  copy.querySelectorAll(`.${NOT_IN_PNG}`).forEach((el) => el.remove());
+
+  const backdrop = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  backdrop.setAttribute("width", "100%");
+  backdrop.setAttribute("height", "100%");
+  backdrop.setAttribute("fill", background);
+  copy.insertBefore(backdrop, copy.firstChild);
+
+  // Text is only laid out while it's in the page, so the copy goes in beside
+  // the original. It's out again before the browser next paints.
+  original.after(copy);
+  let labels: ChartText[];
+  try {
+    labels = takeText(copy).map((label) => ({ ...label, fill: recolor(label.fill) }));
+  } finally {
+    copy.remove();
+  }
+  return { svg: recolor(new XMLSerializer().serializeToString(copy)), labels, width, height };
+}
+
+/** Load an SVG as an image. */
+function loadSvg(svg: string): Promise<HTMLImageElement> {
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error("The chart couldn't be drawn")); };
+    image.src = url;
+  });
+}
+
+/** Draw a copied chart `top` down a canvas, and its text back where it was. */
+function drawCopy(ctx: CanvasRenderingContext2D, image: HTMLImageElement, { labels, width, height }: ChartCopy, top: number) {
+  ctx.drawImage(image, 0, top, width, height);
+  for (const { text, x, y, matrix: m, font, fill } of labels) {
+    ctx.save();
+    ctx.translate(0, top);
+    ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+    ctx.font = font;
+    ctx.fillStyle = fill;
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  }
+}
+
+const toBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+
+const PNG_BACKGROUND = "#1a1b26";
+const PAPER = "#ffffff";
+
+/**
+ * Export the chart in a box as a PNG image, at twice its size on screen so it's
+ * sharp, under a header with the date range, average glucose and so on.
  */
 export async function exportChartPng(
   chartContainerRef: HTMLDivElement | null,
@@ -293,130 +364,104 @@ export async function exportChartPng(
   meta?: ChartExportMeta
 ): Promise<boolean> {
   if (!chartContainerRef) return false;
-
-  const svgElement = chartContainerRef.querySelector("svg");
-  if (!svgElement) return false;
-
   try {
-    // Clone the SVG to avoid modifying the original
-    const clonedSvg = svgElement.cloneNode(true) as SVGSVGElement;
-
-    // Get the actual rendered dimensions
-    const bbox = svgElement.getBoundingClientRect();
-    const chartWidth = bbox.width;
-    const chartHeight = bbox.height;
-
-    // Set explicit dimensions on the cloned SVG
-    clonedSvg.setAttribute("width", String(chartWidth));
-    clonedSvg.setAttribute("height", String(chartHeight));
-
-    clonedSvg.querySelectorAll(TOUCH_MARKS).forEach((el) => el.remove());
-    clonedSvg.querySelectorAll(`.${NOT_IN_PNG}`).forEach((el) => el.remove());
-
-    // Add a dark background to the SVG
-    const bgRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    bgRect.setAttribute("width", "100%");
-    bgRect.setAttribute("height", "100%");
-    bgRect.setAttribute("fill", "#1a1b26");
-    clonedSvg.insertBefore(bgRect, clonedSvg.firstChild);
-
-    // Text is only laid out while it's in the page, so the copy goes in beside
-    // the original. It's out again before the browser next paints.
-    let labels: ChartText[];
-    svgElement.after(clonedSvg);
-    try {
-      labels = takeText(clonedSvg);
-    } finally {
-      clonedSvg.remove();
-    }
-
-    // Serialize the SVG
-    const serializer = new XMLSerializer();
-    const svgString = serializer.serializeToString(clonedSvg);
-    const svgBlob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
-    const svgUrl = URL.createObjectURL(svgBlob);
-
-    // Render to canvas at 2x resolution for crisp output
-    const scale = 2;
+    const copy = copyChart(chartContainerRef, PNG_BACKGROUND);
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
-    if (!ctx) return false;
+    if (!copy || !ctx) return false;
+    const image = await loadSvg(copy.svg);
 
-    return new Promise<boolean>((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        // Laid out only now, so it's measured in the same font it's drawn in,
-        // and before the canvas gets its size, which depends on it
-        const header =
-          meta &&
-          layOutChartHeader(meta, chartWidth, (text, font) => {
-            ctx.font = font;
-            return ctx.measureText(text).width;
-          });
-        const headerHeight = header ? header.height : 0;
-        const totalWidth = chartWidth;
-        const totalHeight = chartHeight + headerHeight;
-        canvas.width = totalWidth * scale;
-        canvas.height = totalHeight * scale;
-        ctx.scale(scale, scale);
+    // Laid out only now, so it's measured in the same font it's drawn in,
+    // and before the canvas gets its size, which depends on it
+    const header =
+      meta &&
+      layOutChartHeader(meta, copy.width, (text, font) => {
+        ctx.font = font;
+        return ctx.measureText(text).width;
+      });
+    const headerHeight = header ? header.height : 0;
+    const totalWidth = copy.width;
+    const totalHeight = copy.height + headerHeight;
+    const scale = 2;
+    canvas.width = totalWidth * scale;
+    canvas.height = totalHeight * scale;
+    ctx.scale(scale, scale);
 
-        // Draw dark background for entire canvas
-        ctx.fillStyle = "#1a1b26";
-        ctx.fillRect(0, 0, totalWidth, totalHeight);
+    // Draw dark background for entire canvas
+    ctx.fillStyle = PNG_BACKGROUND;
+    ctx.fillRect(0, 0, totalWidth, totalHeight);
 
-        // Draw header if metadata provided
-        if (header) {
-          ctx.save();
-          ctx.scale(header.scale, header.scale);
-          for (const { text, x, y, font, fill } of header.pieces) {
-            ctx.font = font;
-            ctx.fillStyle = fill;
-            ctx.fillText(text, x, y);
-          }
-          ctx.restore();
+    // Draw header if metadata provided
+    if (header) {
+      ctx.save();
+      ctx.scale(header.scale, header.scale);
+      for (const { text, x, y, font, fill } of header.pieces) {
+        ctx.font = font;
+        ctx.fillStyle = fill;
+        ctx.fillText(text, x, y);
+      }
+      ctx.restore();
 
-          // Separator line
-          const padding = HEADER_PADDING * header.scale;
-          ctx.strokeStyle = "#2a2b3d";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(padding, headerHeight - 4);
-          ctx.lineTo(totalWidth - padding, headerHeight - 4);
-          ctx.stroke();
-        }
+      // Separator line
+      const padding = HEADER_PADDING * header.scale;
+      ctx.strokeStyle = "#2a2b3d";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padding, headerHeight - 4);
+      ctx.lineTo(totalWidth - padding, headerHeight - 4);
+      ctx.stroke();
+    }
 
-        // Draw chart below header
-        ctx.drawImage(img, 0, headerHeight, chartWidth, chartHeight);
-        URL.revokeObjectURL(svgUrl);
+    // Draw chart below header
+    drawCopy(ctx, image, copy, headerHeight);
 
-        // Draw its text back where it was
-        for (const { text, x, y, matrix: m, font, fill } of labels) {
-          ctx.save();
-          ctx.translate(0, headerHeight);
-          ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
-          ctx.font = font;
-          ctx.fillStyle = fill;
-          ctx.fillText(text, x, y);
-          ctx.restore();
-        }
-
-        canvas.toBlob((blob) => {
-          if (blob) {
-            downloadBlob(blob, `dexcom-chart_${env}_${fileTimestamp()}.png`);
-            resolve(true);
-          } else {
-            resolve(false);
-          }
-        }, "image/png");
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(svgUrl);
-        resolve(false);
-      };
-      img.src = svgUrl;
-    });
+    const blob = await toBlob(canvas, "image/png");
+    if (blob) downloadBlob(blob, `dexcom-chart_${env}_${fileTimestamp()}.png`);
+    return blob !== null;
   } catch (err) {
     console.error("Chart export failed:", err);
     return false;
   }
+}
+
+/**
+ * Colours chosen for the dark page, as they should be on white paper: greys
+ * change sides, so what's nearly white here is nearly black there, and the
+ * others only get darker.
+ */
+export function forPaper(text: string): string {
+  return text.replace(/oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g, (_, lightness: string, chroma: string, hue: string) => {
+    const l = Number(lightness);
+    const isGrey = Number(chroma) < 0.06;
+    const onPaper = !isGrey ? 0.82 * l : l < 0.35 ? 1.2 - 1.1 * l : 0.78 - 0.55 * l;
+    return `oklch(${Number(Math.min(1, onPaper).toFixed(3))} ${chroma} ${hue})`;
+  });
+}
+
+/** Picture dots for each pixel of the chart: over 300 to an inch on paper. */
+const PAPER_SCALE = 3;
+/** Recharts takes a label at the right edge to be a little narrower than this font draws it, so on paper it gets these px more. */
+const LABEL_SPILL_PX = 4;
+
+/** The chart as a picture for white paper, drawn at this size in px whatever its size on screen. Null if there's nothing to draw. */
+export async function chartOnPaper(chart: ChartHandle, size: { width: number; height: number }): Promise<Picture | null> {
+  const { width, height } = size;
+  const copy = chart.copyAt({ width: width - LABEL_SPILL_PX, height }, (box) => copyChart(box, PAPER, forPaper));
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!copy || !ctx) return null;
+  const image = await loadSvg(copy.svg);
+  canvas.width = Math.round(width * PAPER_SCALE);
+  canvas.height = Math.round(height * PAPER_SCALE);
+  ctx.scale(PAPER_SCALE, PAPER_SCALE);
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, width, height);
+  drawCopy(ctx, image, copy, 0);
+  const blob = await toBlob(canvas, "image/jpeg", 0.92);
+  return blob && { bytes: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height };
+}
+
+/** Save a finished page as a PDF file. */
+export function exportPdf(file: Uint8Array<ArrayBuffer>, env: string) {
+  downloadBlob(new Blob([file], { type: "application/pdf" }), `dexcom-report_${env}_${fileTimestamp()}.pdf`);
 }

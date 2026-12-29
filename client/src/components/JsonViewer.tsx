@@ -1,11 +1,14 @@
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Copy, Check, ChevronDown, ChevronRight } from "lucide-react";
+import { Copy, Check, ChevronDown, ChevronRight, Download } from "lucide-react";
 import { toast } from "sonner";
+import { exportJson } from "@/lib/export";
 
 interface JsonViewerProps {
   data: unknown;
-  title?: string;
+  /** What was asked for, as in "egvs", and where. */
+  path: string;
+  env: string;
   maxHeight?: string;
   /** Show only the title until it's clicked. */
   startCollapsed?: boolean;
@@ -58,7 +61,9 @@ function highlightJson(json: string): string {
     );
 }
 
-export function JsonViewer({ data, title, maxHeight = "400px", startCollapsed = false }: JsonViewerProps) {
+const ACTION = "h-7 gap-2 px-2 text-xs text-muted-foreground hover:text-foreground";
+
+export function JsonViewer({ data, path, env, maxHeight = "400px", startCollapsed = false }: JsonViewerProps) {
   const [copied, setCopied] = useState(false);
   const [collapsed, setCollapsed] = useState(startCollapsed);
   const [showFull, setShowFull] = useState(false);
@@ -91,36 +96,37 @@ export function JsonViewer({ data, title, maxHeight = "400px", startCollapsed = 
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleDownload = () => {
+    exportJson(data, path, env);
+    toast.success("JSON exported successfully");
+  };
+
   return (
     <div className="rounded-lg border border-border bg-[oklch(0.14_0.012_264)] overflow-hidden">
-      {title && (
-        <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-border bg-[oklch(0.17_0.015_264)]">
-          <button
-            onClick={() => setCollapsed(!collapsed)}
-            className="flex min-w-0 items-center gap-2 text-left text-sm font-mono text-muted-foreground hover:text-foreground transition-colors"
-          >
-            {collapsed ? (
-              <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-            )}
-            <span className="min-w-0 break-words">{title}</span>
-          </button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleCopy}
-            className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 mr-1 text-green-400" />
-            ) : (
-              <Copy className="h-3.5 w-3.5 mr-1" />
-            )}
-            {copied ? "Copied" : "Copy"}
+      <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-border bg-[oklch(0.17_0.015_264)]">
+        <button
+          onClick={() => setCollapsed(!collapsed)}
+          className="flex min-w-0 items-center gap-2 text-left text-sm font-mono text-muted-foreground hover:text-foreground transition-colors"
+        >
+          {collapsed ? (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span className="min-w-0 break-words">Response {"\u2014"} GET /v3/users/self/{path} ({env})</span>
+        </button>
+        {/* Only their icons on a phone, or the title would break in the middle of a word. */}
+        <div className="flex shrink-0 items-center">
+          <Button variant="ghost" size="sm" onClick={handleCopy} aria-label="Copy" className={ACTION}>
+            {copied ? <Check className="h-3.5 w-3.5 text-green-400" /> : <Copy className="h-3.5 w-3.5" />}
+            <span className="max-sm:hidden">{copied ? "Copied" : "Copy"}</span>
+          </Button>
+          <Button variant="ghost" size="sm" onClick={handleDownload} aria-label="Download as JSON" className={ACTION}>
+            <Download className="h-3.5 w-3.5" />
+            <span className="max-sm:hidden">Download</span>
           </Button>
         </div>
-      )}
+      </div>
       {!collapsed && (
         <>
           {isLarge && (

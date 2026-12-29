@@ -7,6 +7,7 @@ import { TargetBand } from "@/components/TargetBand";
 import { useNow } from "@/hooks/useNow";
 import { yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
 import { averageDay, PROFILE_STEADY_DAYS, wallClock, type DayPoint } from "@/lib/dayProfile";
+import { DOT } from "@/lib/export";
 import { BAND_COLORS, getGlucoseColor } from "@/lib/glucose";
 import { usableReadings, type GlucoseRecord } from "@/lib/glucoseStats";
 import type { Spotlight } from "@/lib/patternWords";
@@ -55,7 +56,7 @@ export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(fun
   const now = wallClock(useNow(30_000), timezone).minute;
   // Plain characters only, so url(#id) also resolves in the exported PNG.
   const bandId = "day" + useId().replace(/[^A-Za-z0-9_-]/g, "");
-  const { box, animate } = useFinishableChart(ref, points);
+  const { box, animate, fit } = useFinishableChart(ref, points, { caption: ["Line: the median", "Darker band: the middle half of the readings", "Lighter band: 9 in 10 readings"].join(DOT) });
 
   if (points.every((p) => p.count === 0)) {
     return (
@@ -68,7 +69,7 @@ export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(fun
   return (
     <div>
       <div className="w-full h-80" ref={box}>
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer {...fit}>
           <ComposedChart data={points} margin={CLOCK_MARGIN}>
             {clockGrid()}
             <Customized component={TargetBand} spans={spans} id={bandId} />
