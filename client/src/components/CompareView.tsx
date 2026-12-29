@@ -82,12 +82,12 @@ export const CompareChart = forwardRef<ChartHandle, CompareChartProps>(function 
       <div className="h-80 w-full" ref={box}>
         <ResponsiveContainer {...fit}>
           <ComposedChart data={points} margin={{ ...CLOCK_MARGIN, top: 8 }}>
-            {clockGrid()}
+            {clockGrid(timezone)}
             <Customized component={TargetBand} spans={spans} id={bandId} />
             {/* Always two, even with nothing to frame (see SpotlightFrames). */}
             {[frames[0], frames[1]].map((frame, i) => <Customized key={i} component={SpotlightFrames} color={frame && FRAME_COLORS[frame.kind]} stretches={frame?.hours} />)}
             {veryLowLine()}
-            {clockAxes(timezone, { domain: [lo, hi], ticks: yAxisTicks(lo, hi) })}
+            {clockAxes({ domain: [lo, hi], ticks: yAxisTicks(lo, hi) })}
             <Tooltip
               content={({ active, payload }) => {
                 const p = payload?.[0]?.payload as Point | undefined;

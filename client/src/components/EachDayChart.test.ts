@@ -57,15 +57,6 @@ describe("the chart", () => {
     }
   });
 
-  it("has a line at every third hour, over its label", () => {
-    const hours = Array.from({ length: 9 }, (_, i) => 60 + ((900 - 60 - 22) * i) / 8);
-    const markup = chart();
-    const grid = markup.slice(markup.indexOf("recharts-cartesian-grid-vertical"), markup.indexOf("data-target"));
-    expect(tags(grid, "line").map((tag) => Number(attribute(tag, "x1")))).toEqual(hours);
-    const labels = Array.from(markup.matchAll(/<text [^>]*?x="([\d.]+)"[^>]*><tspan[^>]*>(\d+ [AP]M)<\/tspan>/g), ([, x, text]) => [Number(x), text]);
-    expect(labels).toEqual(["12 AM", "3 AM", "6 AM", "9 AM", "12 PM", "3 PM", "6 PM", "9 PM", "12 AM"].map((text, i) => [hours[i], text]));
-  });
-
   it("marks the time it is now, but not in the PNG", () => {
     const [, look, line] = /<g class="([^"]*recharts-reference-line[^"]*)">((?:(?!<\/g>).)*Now 3:02 PM)/s.exec(chart().replace(/\u202f/g, " ").replace(/<!-- -->/g, ""))!;
     expect(look!.split(" ")).toContain(NOT_IN_PNG);

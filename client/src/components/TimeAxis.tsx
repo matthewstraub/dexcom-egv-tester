@@ -1,14 +1,16 @@
 import { useMemo } from "react";
 import type { TimezoneMode } from "../../../shared/const";
-import { LABEL_PX, timeMarks, type TimeScale } from "@/lib/timeMarks";
+import { LABEL_PX, type timeMarks, type TimeScale } from "@/lib/timeMarks";
 
-/** Room for the marks and two lines of text. */
+/** Room for the timeline's marks, with two lines of text. */
 export const TIME_AXIS_PX = 42;
 
 interface TimeAxisProps {
+  /** Where the marks go and what they say: `timeMarks`, or `clockMarks` over one 24-hour clock. */
+  marksFor: typeof timeMarks;
   timezone: TimezoneMode;
-  /** Height of the lane between the plot and the labels. It draws its own part of the lines. */
-  lanePx: number;
+  /** Height of the lane between the plot and the labels, if there is one. It draws its own part of the lines. */
+  lanePx?: number;
   // Recharts adds these to anything drawn inside a chart.
   width?: number;
   xAxisMap?: Record<string, { scale: TimeScale }>;
@@ -16,14 +18,14 @@ interface TimeAxisProps {
 }
 
 /**
- * The timeline's time marks: a line up the plot with a label under it, and
- * small marks between. Recharts' own axis only has a few, wherever they fall,
- * and can't have two kinds.
+ * A chart's time marks: a line up the plot with a label under it, and small
+ * marks between. Recharts' own axis can't have two kinds, and on the timeline
+ * it only has a few, wherever they fall.
  */
-export function TimeAxis({ timezone, lanePx, width, xAxisMap, offset }: TimeAxisProps) {
+export function TimeAxis({ marksFor, timezone, lanePx = 0, width, xAxisMap, offset }: TimeAxisProps) {
   const { scale } = Object.values(xAxisMap!)[0]!;
   // Recharts draws this again each time the mouse moves.
-  const marks = useMemo(() => timeMarks(scale, width!, timezone), [scale, width, timezone]);
+  const marks = useMemo(() => marksFor(scale, width!, timezone), [marksFor, scale, width, timezone]);
   const { top, height } = offset!;
   const end = top + height + lanePx;
   return (

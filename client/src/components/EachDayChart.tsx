@@ -314,11 +314,11 @@ export const EachDayChart = forwardRef<ChartHandle, EachDayChartProps>(function 
   const chart = useMemo(() => (
     <ResponsiveContainer {...fit}>
       <ComposedChart data={points} margin={CLOCK_MARGIN}>
-        {clockGrid()}
+        {clockGrid(timezone)}
         <Customized component={TargetBand} spans={spans} id={id} />
         <Customized component={SpotlightFrames} kind={spotlight?.kind} stretches={spotlight?.hours} />
         {veryLowLine()}
-        {clockAxes(timezone, { domain: [lo, hi], ticks: yAxisTicks(lo, hi) })}
+        {clockAxes({ domain: [lo, hi], ticks: yAxisTicks(lo, hi) })}
         {/* Nothing to see: Recharts makes no axes for a chart without a line of its own. */}
         <Line dataKey="median" stroke="none" dot={false} activeDot={false} isAnimationActive={false} />
         {nowLine(now, timezone)}

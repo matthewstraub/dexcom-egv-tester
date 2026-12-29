@@ -71,11 +71,11 @@ export const AverageDayChart = forwardRef<ChartHandle, AverageDayChartProps>(fun
       <div className="w-full h-80" ref={box}>
         <ResponsiveContainer {...fit}>
           <ComposedChart data={points} margin={CLOCK_MARGIN}>
-            {clockGrid()}
+            {clockGrid(timezone)}
             <Customized component={TargetBand} spans={spans} id={bandId} />
             <Customized component={SpotlightFrames} kind={spotlight?.kind} stretches={spotlight?.hours} />
             {veryLowLine()}
-            {clockAxes(timezone, yAxis)}
+            {clockAxes(yAxis)}
             <Tooltip
               content={({ active, payload }) => {
                 const p = payload?.[0]?.payload as DayPoint | undefined;
