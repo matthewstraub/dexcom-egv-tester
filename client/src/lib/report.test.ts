@@ -116,14 +116,32 @@ describe("the page", () => {
     expect(all).toContain("Very low | <54 | 0% | Low | 54–79 | 1% | 17 min a day | In range | 80–180 | 93% | 22h 25m a day | High | 181–250 | 5% | 1h 17m a day | Very high | >250 | <1% | 0 min a day");
   });
 
-  it("has time in range as a bar, each band in its colour and as long as its share", async () => {
+  it("has time in range as a bar, each band in its colour and as long as its share, with a gap between them", async () => {
     const what = report();
     const { boxes } = await read(what);
     const bar = boxes.filter((b) => Math.abs(b.bottom - b.top - 11) < 0.01);
-    const { veryLow, low, inRange, high, veryHigh } = what.summary.bands;
-    expect(bar.map((b) => b.color)).toEqual(["0.62 0 0", "0.85 0 0.01", "0.21 0.58 0.25", "0.77 0.42 0", "0.85 0 0.01"]);
-    bar.forEach((b, i) => expect((b.right - b.left) / 532).toBeCloseTo([veryLow, low, inRange, high, veryHigh][i]!, 3));
-    expect([bar[0]!.left, Math.round(bar.at(-1)!.right)]).toEqual([40, 572]);
+    const { low, inRange, high, veryHigh } = what.summary.bands;
+    expect(bar.map((b) => b.color)).toEqual(["0.85 0 0.01", "0.49 0.78 0.53", "0.77 0.42 0", "0.85 0 0.01"]);
+    const ends = [low, inRange, high, veryHigh].map((_, i, all) => 40 + 532 * all.slice(0, i + 1).reduce((a, b) => a + b));
+    bar.forEach((b, i) => expect(b.right).toBeCloseTo(ends[i]!, 1));
+    expect(bar[0]!.left).toBe(40);
+    // One reading in 4,032 is under a tenth of a point. It keeps half of that.
+    bar.slice(1).forEach((b, i) => expect(b.left - bar[i]!.right).toBeCloseTo([0.75, 0.75, 0.07][i]!, 1));
+    expect(bar[3]!.right - bar[3]!.left).toBeGreaterThan(0.05);
+  });
+
+  it("keeps the bands apart without colour, as on a black and white printer", async () => {
+    const { boxes } = await read(report());
+    /** How light a colour is, from black at 0 to white at 100. */
+    const lightness = (color: string) => {
+      const [r, g, b] = color.split(" ").map((c) => (Number(c) <= 0.04045 ? Number(c) / 12.92 : ((Number(c) + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+      return 116 * Math.cbrt(0.2126 * r + 0.7152 * g + 0.0722 * b) - 16;
+    };
+    // The squares that name them, in the order of the bar: very low, low, in range, high and very high.
+    const [, low, inRange, high] = boxes.filter((b) => Math.abs(b.right - b.left - 6.5) < 0.01 && Math.abs(b.bottom - b.top - 6.5) < 0.01).map((b) => lightness(b.color)) as [number, number, number, number];
+    expect(inRange - low).toBeGreaterThan(18);
+    expect(inRange - high).toBeGreaterThan(18);
+    expect(inRange).toBeLessThan(80);
   });
 
   it("keeps hours on one line", async () => {
@@ -143,6 +161,7 @@ describe("the page", () => {
     const amber = strip.filter((b) => b.color === "0.77 0.42 0");
     expect(amber).toHaveLength(9);
     expect(strip.filter((b) => b.color === "0.85 0 0.01")).toHaveLength(4);
+    expect(strip.filter((b) => b.color === "0.21 0.58 0.25")).toHaveLength(1);
   });
 
   it("says what it was made from, and when", async () => {

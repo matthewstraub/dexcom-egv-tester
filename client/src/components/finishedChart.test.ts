@@ -16,9 +16,11 @@ let animate: boolean;
 let touched = false;
 let width = 900;
 let fit: object = {};
+/** What the last chart said it is, on paper. */
+let caption = "";
 /** The size the last chart's container was given. */
 let given: { width?: unknown; height?: unknown; aspect?: unknown };
-vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: () => ({ box: null, animate, fit }) }));
+vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: (_: unknown, __: unknown, about: { caption: string }) => ((caption = about.caption), { box: null, animate, fit }) }));
 vi.mock("recharts", async (original) => ({
   ...(await original<typeof import("recharts")>()),
   // The real one measures the page.
@@ -103,6 +105,13 @@ describe("a chart for a page of paper", () => {
     expect(given).toEqual(fit);
     fit = {};
   });
+
+  it.each([["timeline", timeline], ["average day", averageDay], ["each day", createElement(EachDayChart, props)], ["comparison", twoPeriods]])("has a caption that makes sense in black and white: %s", (_, chart) => {
+    draw(chart, false);
+    expect(caption).toMatch(/\w+: \w+/);
+    // A colour can be named beside what it stands for, but not instead of it.
+    expect(caption.replace(/\(\w+\)/g, "")).not.toMatch(/green|amber|red\b|teal|blue|white/i);
+  });
 });
 
 describe("the lane under the timeline", () => {
@@ -131,6 +140,49 @@ describe("the lane under the timeline", () => {
     expect(tail![0]! + tail![1]!).toBeCloseTo(x(0.5), 3);
     expect(icon).toBeCloseTo(x(0.75), 3);
     expect(backdrop![0]! + backdrop![1]!).toBeCloseTo(x(371 / 383), 3);
+  });
+
+  // Recharts tells the time marks where its axis is too.
+  it("has the chart's time marks run on through it, but for where it has words", () => {
+    width = 400;
+    const markup = drawn([mark({})]);
+    const [axis, lane] = markup.split("<g data-time-axis")[1]!.split("<g data-lane") as [string, string];
+    /** Where the days start on this chart, whose plot is 330px wide and begins at 60. */
+    const days = [0, 96, 192, 288].map((reading) => 60 + (330 * reading) / 383);
+    const lines = (part: string) => Array.from(part.matchAll(/<line x1="([\d.]+)" x2="\1" y1="([\d.]+)"/g), ([, x, y]) => ({ day: days.findIndex((at) => Math.abs(at - Number(x)) < 0.001), y: Number(y) }));
+    const from = (y: number) => lines(axis).filter((line) => line.y === y).map(({ day }) => day);
+    const [plotTop, laneEnd] = [10, 320 - 42];
+    expect(from(plotTop)).toEqual([0, 1, 2, 3]);
+    expect(from(laneEnd)).toEqual([0, 1, 2, 3]);
+    // The first row has an alert. "No high alerts" and "No other alerts" reach past the second day's start, and "Nothing logged in the Dexcom app" past the third's.
+    expect([0, 1, 2, 3].map((row) => lines(lane).filter(({ y }) => y === laneEnd - 64 + 16 * row).map(({ day }) => day))).toEqual([[0, 1, 2, 3], [2, 3], [2, 3], [3]]);
+    const labels = Array.from(axis.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]*)</g), ([, x, y, text]) => [days.findIndex((at) => Math.abs(at - Number(x)) < 0.001), Number(y) - laneEnd, text]);
+    expect(labels).toEqual([[0, 18, "Thu"], [0, 31, "Oct 1"], [1, 18, "Fri"], [1, 31, "Oct 2"], [2, 18, "Sat"], [2, 31, "Oct 3"], [3, 18, "Sun"], [3, 31, "Oct 4"]]);
+    // A note says why there's nothing to see in the rows it's over.
+    const loading = drawn([], { alertsNote: "Not loaded" }).split("<g data-lane")[1]!;
+    expect(new Set(lines(loading).map(({ y }) => y))).toEqual(new Set([laneEnd - 16]));
+    // Recharts draws none of its own.
+    expect(markup).not.toContain("recharts-cartesian-grid-vertical");
+    expect(/recharts-xAxis(?:(?!recharts-yAxis).)*/s.exec(markup)![0]).not.toContain("<text");
+    width = 900;
+  });
+
+  it("has the small time marks under it only, and the last label whole", () => {
+    animate = false;
+    width = 300;
+    const activity = { marks: [mark({})], glucoseAt: () => null, why: whyEmpty([], records) };
+    // A day from midnight to midnight, with 230px for its plot.
+    const markup = renderToStaticMarkup(createElement(EgvChart, { ...props, records: records.slice(0, 97), activity }));
+    const [axis, lane] = markup.split("<g data-time-axis")[1]!.split("<g data-lane") as [string, string];
+    const at = (part: string, y1: number, y2: number) => Array.from(part.matchAll(new RegExp(`<line x1="([\\d.]+)" x2="\\1" y1="${y1}" y2="${y2}"`, "g")), ([, x]) => Math.round(((Number(x) - 60) / 230) * 24));
+    const [named, small] = [at(axis, 278, 284), at(axis, 278, 282)];
+    expect([...named, ...small].sort((a, b) => a - b)).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24]);
+    expect(small.length).toBeGreaterThan(5);
+    expect(at(lane, 214, 230)).toEqual(named);
+    const [, x, text] = Array.from(axis.matchAll(/<text x="([\d.]+)"[^>]*>([^<]*)</g)).at(-1)!;
+    expect(text).toBe("Oct 2");
+    expect(Number(x)).toBeCloseTo(300 - (5 * 6.6) / 2, 5);
+    width = 900;
   });
 
   /** What the lane says in its rows, without their names. */

@@ -55,11 +55,13 @@ const GAP = 16;
 const GREY = "#5d6675";
 const RULE = "#d9dde4";
 const PANEL = "#f4f5f7";
-/** The bands' own colours, darker for paper as in the charts (`forPaper`). */
-const BANDS: Record<GlucoseBand, string> = { veryLow: "#9e0000", low: "#d80002", inRange: "#36943f", high: "#c46a00", veryHigh: "#d80002" };
+/** The bands' own colours, darker for paper as in the charts (`forPaper`), but for in range. That's pale, to stand apart from the others in black and white too. */
+const BANDS: Record<GlucoseBand, string> = { veryLow: "#9e0000", low: "#d80002", inRange: "#7cc686", high: "#c46a00", veryHigh: "#d80002" };
+/** The best day, and a change for the better. */
+const GOOD = "#36943f";
 const BEST_PALE = "#c5dfc7";
 const ROWS: Record<LaneRow, string> = { low: BANDS.low, high: BANDS.high, other: GREY, logged: "#327cc2" };
-const KINDS = { low: BANDS.low, high: BANDS.high, best: BANDS.inRange } as const;
+const KINDS = { low: BANDS.low, high: BANDS.high, best: GOOD } as const;
 
 /** Points for each pixel of a chart, which makes its text 7.5 points. */
 const CHART_SCALE = 0.68;
@@ -80,13 +82,16 @@ function heading(page: PdfPage, title: string, note: string, y: number): number 
   return y + 18 + lines.length * 9.5;
 }
 
-/** Time in range as one bar. */
+/** Time in range as one bar, with a little white between the bands. */
 function bandBar(page: PdfPage, bands: Record<GlucoseBand, number>, x: number, y: number, width: number, height: number) {
   page.inside(x, y, width, height, height / 2, () => {
     let left = x;
     for (const { band } of GLUCOSE_BANDS) {
-      page.box(left, y, bands[band] * width, height, BANDS[band]);
-      left += bands[band] * width;
+      const full = bands[band] * width;
+      // A band that's hardly there keeps at least half of itself.
+      const gap = left > x ? Math.min(0.75, full / 2) : 0;
+      if (full) page.box(left + gap, y, full - gap, height, BANDS[band]);
+      left += full;
     }
   });
 }
@@ -245,7 +250,7 @@ function changesTable(page: PdfPage, rows: ChangeRow[], later: string, x: number
     page.text(format(change.now), columns[1]!.x, at - 4.5, { size: 8, bold: true, align: "right" });
     const shown = apart ?? "same";
     page.text(shown, RIGHT, at - 4.5, { size: 8, bold: !!apart && change.isClear, color: apart && change.isClear ? undefined : GREY, align: "right" });
-    if (apart) arrow(page, RIGHT - textWidth(shown, 8, change.isClear) - 6, at - 7.2, isMore, change.isClear && better ? ((better === "more") === isMore ? BANDS.inRange : BANDS.high) : GREY, 2.4);
+    if (apart) arrow(page, RIGHT - textWidth(shown, 8, change.isClear) - 6, at - 7.2, isMore, change.isClear && better ? ((better === "more") === isMore ? GOOD : BANDS.high) : GREY, 2.4);
     page.box(x, at - 0.25, RIGHT - x, 0.5, RULE);
   }
   page.text("Changes in grey could be chance.", x, at + 9, { size: 6.5, color: GREY });

@@ -12,13 +12,14 @@ import {
   ReferenceLine,
 } from "recharts";
 import { CHART_RANGE_DEFAULT, type GlucoseTargets, type TimezoneMode } from "../../../shared/const";
-import { formatTime, formatDateTime, formatDateTimeShort } from "@/lib/timezone";
+import { formatDateTime } from "@/lib/timezone";
 import { GLUCOSE_LIMITS, getGlucoseColor, TREND_ARROWS } from "@/lib/glucose";
 import { drawTimings, yAxisDomain, yAxisTicks, type ChartRange } from "@/lib/chartAxis";
 import { targetFinder, targetSpans } from "@/lib/targets";
 import { useFinishableChart, type ChartHandle } from "@/hooks/useFinishableChart";
 import { SpotlightFrames } from "@/components/SpotlightFrames";
 import { TargetBand } from "@/components/TargetBand";
+import { TIME_AXIS_PX, TimeAxis } from "@/components/TimeAxis";
 import { ActivityLane, LANE_PX, LaneTip, MarkLines, type LanePick, type LaneTipHandle } from "@/components/ActivityLane";
 import type { Activity } from "@/lib/activity";
 import { DOT } from "@/lib/export";
@@ -83,15 +84,6 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
     return points;
   }, [records]);
 
-  // Determine if the data spans multiple days
-  const isMultiDay = useMemo(() => {
-    if (chartData.length < 2) return false;
-    const firstTime = chartData[0].time;
-    const lastTime = chartData[chartData.length - 1].time;
-    const diffMs = lastTime - firstTime;
-    return diffMs > 24 * 60 * 60 * 1000; // more than 24 hours
-  }, [chartData]);
-
   const yAxis = useMemo(() => {
     const values = chartData.map(p => p.glucose).filter((v): v is number => typeof v === "number");
     const [lo, hi] = yAxisDomain(yRange, values);
@@ -108,7 +100,7 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
   // delay. A ref, not state: flipping it mustn't re-render 8,000 points.
   const shadingDrawn = useRef(false);
   const { box, animate, fit } = useFinishableChart(ref, chartData, {
-    caption: ["Green band: the target", "Amber and red: above and below it", chartData.some(p => p.source === "share") && "Dashed: live readings", activity && "Rows: alerts and logged events"].filter(Boolean).join(DOT),
+    caption: ["Shaded band: the target", "Filled: above or below it", chartData.some(p => p.source === "share") && "Dashed: live readings", activity && "Rows: alerts and logged events"].filter(Boolean).join(DOT),
   });
 
   const lanePx = activity ? LANE_PX : 0;
@@ -130,10 +122,12 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
       <ResponsiveContainer {...fit}>
         <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
           <CartesianGrid
+            vertical={false}
             strokeDasharray="3 3"
             stroke="oklch(0.25 0.02 264)"
             strokeOpacity={0.5}
           />
+          <Customized component={TimeAxis} timezone={timezone} lanePx={lanePx} />
           <Customized component={TargetBand} spans={spans} id={bandId} />
           <Customized component={SpotlightFrames} kind={spotlight?.kind} stretches={spotlight?.spans} />
           {/* Urgent low */}
@@ -147,15 +141,11 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
             dataKey="time"
             type="number"
             domain={["dataMin", "dataMax"]}
-            tickFormatter={(val) => isMultiDay ? formatDateTimeShort(val, timezone) : formatTime(val, timezone)}
             stroke="oklch(0.45 0.02 264)"
-            tick={{ fontSize: isMultiDay ? 10 : 11, fontFamily: "Fira Code" }}
-            angle={isMultiDay ? -25 : 0}
-            textAnchor={isMultiDay ? "end" : "middle"}
-            // The lane sits between the plot and its time labels.
-            height={(isMultiDay ? 50 : 30) + lanePx}
-            tickSize={6 + lanePx}
-            {...(activity && { tickLine: { stroke: "oklch(0.3 0.02 264)" } })}
+            // TimeAxis has the marks. The lane sits between the plot and their labels.
+            tick={false}
+            tickLine={false}
+            height={TIME_AXIS_PX + lanePx}
           />
           <YAxis
             domain={yAxis.domain}
@@ -263,10 +253,10 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
               strokeWidth: 2,
             }}
           />
-          {activity && <Customized component={ActivityLane} activity={activity} coveredTo={officialEnd} onPick={showTip} />}
+          {activity && <Customized component={ActivityLane} activity={activity} timezone={timezone} coveredTo={officialEnd} onPick={showTip} />}
         </ComposedChart>
       </ResponsiveContainer>
-      {activity && <LaneTip ref={tip} timezone={timezone} glucoseAt={activity.glucoseAt} bottom={lanePx + (isMultiDay ? 50 : 30) + 6} />}
+      {activity && <LaneTip ref={tip} timezone={timezone} glucoseAt={activity.glucoseAt} bottom={lanePx + TIME_AXIS_PX + 6} />}
     </div>
   );
 });

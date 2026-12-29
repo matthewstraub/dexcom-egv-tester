@@ -75,7 +75,7 @@ export const CompareChart = forwardRef<ChartHandle, CompareChartProps>(function 
   const spans = useMemo(() => targetsOverDay(targets, timezone, usableReadings(now)), [now, timezone, targets]);
   // Plain characters only, so url(#id) also resolves in the exported PNG.
   const bandId = "compare" + useId().replace(/[^A-Za-z0-9_-]/g, "");
-  const { box, animate, fit } = useFinishableChart(ref, points, { caption: [`Solid: ${names.now}`, `Dashed: ${names.before}`, "Teal: lower than before", "Amber: higher"].join(DOT) });
+  const { box, animate, fit } = useFinishableChart(ref, points, { caption: [`Solid: ${names.now}`, `Dashed: ${names.before}`, "Filled: lower (teal) or higher (amber) than before"].join(DOT) });
 
   return (
     <div>
