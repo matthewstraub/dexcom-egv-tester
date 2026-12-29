@@ -1,14 +1,16 @@
 /**
- * Where the timeline has its time marks, and what they say. They're at round
- * times on the clock being shown: every 2 hours over a day, the start of each
- * day over a week or two, and over a month the start of each week, with a small
- * mark for each day between.
+ * Where the charts have their time marks, and what they say. The timeline's are
+ * at round times on the clock being shown: every 2 hours over a day, the start of
+ * each day over a week or two, and over a month the start of each week, with a
+ * small mark for each day between. The charts over one 24-hour clock have them
+ * every 2 hours too.
  */
 import type { TimezoneMode } from "../../../shared/const";
 import { wallClock } from "./dayProfile";
 import { formatHour, formatTimeOfDay } from "./timezone";
 
 export interface TimeMark {
+  /** When it is, as the chart's scale has it: a moment, or minutes after midnight on a 24-hour clock. */
   time: number;
   /** Where it is across the chart, in px. */
   x: number;
@@ -57,7 +59,22 @@ function haveRoom(marks: TimeMark[]): boolean {
   });
 }
 
-/** The marks for a chart that's `width` px wide, with the most detailed labels it has room for. */
+/** Marks at these times on a chart that's `width` px wide, with the first of these wordings that it has room for. A wording gives a mark's lines of text, or null for a small one. */
+function withRoom(times: number[], wordings: Array<(time: number) => string[] | null>, scale: TimeScale, width: number): TimeMark[] {
+  let marks: TimeMark[] = [];
+  for (const wording of wordings) {
+    marks = times.map((time) => {
+      const x = scale(time);
+      const lines = wording(time);
+      // The plot stops short of the chart's edge, but by less than half of most labels, so one there moves in to stay whole.
+      return { time, x, label: lines && { lines, x: Math.min(x, width - Math.max(...lines.map(widthOf)) / 2) } };
+    });
+    if (haveRoom(marks)) break;
+  }
+  return marks;
+}
+
+/** The timeline's marks, with the most detailed labels it has room for. */
 export function timeMarks(scale: TimeScale, width: number, timezone: TimezoneMode): TimeMark[] {
   const [from, to] = scale.domain() as [number, number];
   const step = STEPS.find(({ upTo }) => to - from <= upTo)?.step;
@@ -87,16 +104,12 @@ export function timeMarks(scale: TimeScale, width: number, timezone: TimezoneMod
   const wordings = step
     ? LABEL_STEPS.filter((every) => every >= step).map(hours)
     : [false, true].filter((weekly) => weekly || to - from <= EVERY_DAY).flatMap((weekly) => [days(weekly, "short", "short"), days(weekly, "short"), days(weekly, "narrow")]);
+  return withRoom(times, wordings, scale, width);
+}
 
-  let marks: TimeMark[] = [];
-  for (const wording of wordings) {
-    marks = times.map((time) => {
-      const x = scale(time);
-      const lines = wording(time);
-      // The plot stops short of the chart's edge, but by less than half of most labels, so one there moves in to stay whole.
-      return { time, x, label: lines && { lines, x: Math.min(x, width - Math.max(...lines.map(widthOf)) / 2) } };
-    });
-    if (haveRoom(marks)) break;
-  }
-  return marks;
+/** The marks over one 24-hour clock: every 2 hours, from midnight to midnight. */
+export function clockMarks(scale: TimeScale, width: number, timezone: TimezoneMode): TimeMark[] {
+  const times = Array.from({ length: 13 }, (_, i) => i * 120);
+  const hours = (every: number) => (minute: number) => (minute % every ? null : [formatHour(minute / 60, timezone)]);
+  return withRoom(times, LABEL_STEPS.filter((every) => every >= 120).map(hours), scale, width);
 }

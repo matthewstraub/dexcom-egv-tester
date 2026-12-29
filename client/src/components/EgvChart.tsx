@@ -23,6 +23,7 @@ import { TIME_AXIS_PX, TimeAxis } from "@/components/TimeAxis";
 import { ActivityLane, LANE_PX, LaneTip, MarkLines, type LanePick, type LaneTipHandle } from "@/components/ActivityLane";
 import type { Activity } from "@/lib/activity";
 import { DOT } from "@/lib/export";
+import { timeMarks } from "@/lib/timeMarks";
 import type { Spotlight } from "@/lib/patternWords";
 
 /** Excursion shading, in the colours of high and low readings. */
@@ -127,7 +128,7 @@ export const EgvChart = forwardRef<ChartHandle, EgvChartProps>(function EgvChart
             stroke="oklch(0.25 0.02 264)"
             strokeOpacity={0.5}
           />
-          <Customized component={TimeAxis} timezone={timezone} lanePx={lanePx} />
+          <Customized component={TimeAxis} marksFor={timeMarks} timezone={timezone} lanePx={lanePx} />
           <Customized component={TargetBand} spans={spans} id={bandId} />
           <Customized component={SpotlightFrames} kind={spotlight?.kind} stretches={spotlight?.spans} />
           {/* Urgent low */}

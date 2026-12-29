@@ -1,4 +1,4 @@
-import { cloneElement, createElement, type ReactElement } from "react";
+import { Children, cloneElement, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Activity, Mark } from "@/lib/activity";
@@ -18,14 +18,18 @@ let width = 900;
 let fit: object = {};
 /** What the last chart said it is, on paper. */
 let caption = "";
+/** The keys of the last chart's parts. */
+let keys: string[] = [];
 /** The size the last chart's container was given. */
 let given: { width?: unknown; height?: unknown; aspect?: unknown };
 vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: (_: unknown, __: unknown, about: { caption: string }) => ((caption = about.caption), { box: null, animate, fit }) }));
 vi.mock("recharts", async (original) => ({
   ...(await original<typeof import("recharts")>()),
   // The real one measures the page.
-  ResponsiveContainer: ({ children, ...size }: { children: ReactElement<{ width: number; height: number }> }) => {
+  ResponsiveContainer: ({ children, ...size }: { children: ReactElement<{ width: number; height: number; children?: ReactNode }> }) => {
     given = size;
+    keys = [];
+    Children.forEach(children.props.children, (part) => { if (isValidElement(part) && part.key !== null) keys.push(part.key); });
     const chart = cloneElement(children, { width, height: 320 });
     return touched ? withFingerOn(chart) : chart;
   },
@@ -111,6 +115,40 @@ describe("a chart for a page of paper", () => {
     expect(caption).toMatch(/\w+: \w+/);
     // A colour can be named beside what it stands for, but not instead of it.
     expect(caption.replace(/\(\w+\)/g, "")).not.toMatch(/green|amber|red\b|teal|blue|white/i);
+  });
+});
+
+describe("the hours under a chart over one 24-hour clock", () => {
+  /** Which hours have a line up the plot and one under it, which have a name, and which only a small mark. And how much room they have. */
+  function hours(chart: ReactElement, chartWidth: number) {
+    [animate, width] = [false, chartWidth];
+    const markup = renderToStaticMarkup(chart);
+    width = 900;
+    // Where the plot is, by the lines and the axis that Recharts draws for glucose.
+    const [, left, right] = /recharts-cartesian-grid-horizontal"><line [^>]*?x1="([\d.]+)"[^>]*?x2="([\d.]+)"/.exec(markup)!.map(Number) as [number, number, number];
+    const [, top, bottom] = /recharts-yAxis.*?<line [^>]*?y1="([\d.]+)"[^>]*?y2="([\d.]+)"/s.exec(markup)!.map(Number) as [number, number, number];
+    const hour = (x: string) => Number((((Number(x) - left) / (right - left)) * 24).toFixed(6));
+    // They're under everything that's drawn after the target.
+    const marks = markup.slice(markup.indexOf("<g data-time-axis"), markup.indexOf("<g data-target"));
+    const lines = Array.from(marks.matchAll(/<line x1="([\d.]+)" x2="\1" y1="([\d.]+)" y2="([\d.]+)"/g), ([, x, from, to]) => ({ at: hour(x!), from: Number(from), to: Number(to) }));
+    const spanning = (from: number, to: number) => lines.filter((line) => line.from === from && line.to === to).map(({ at }) => at);
+    return {
+      room: 320 - bottom, lines: lines.length, up: spanning(top, bottom), under: spanning(bottom, bottom + 6), small: spanning(bottom, bottom + 4),
+      names: Array.from(marks.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]*)</g), ([, x, y, text]) => [hour(x!), Number(y) - bottom, text]),
+      byRecharts: /recharts-xAxis(?:(?!recharts-yAxis).)*/s.exec(markup)![0].match(/<text|axis-tick-line|<line (?![^>]*axis-line)/g) ?? markup.match(/recharts-cartesian-grid-vertical/g),
+    };
+  }
+
+  it.each([["average day", averageDay], ["each day", createElement(EachDayChart, props)], ["comparison", twoPeriods]])("are the even ones, all with a name on a computer and some on a phone: %s", (_, chart) => {
+    const even = Array.from({ length: 13 }, (_, i) => i * 2);
+    const name = (hour: number) => [hour, 18, `${String(hour % 24).padStart(2, "0")}:00`];
+    // Recharts gives React the parts of all its lists together, with the keys they have in their own.
+    draw(chart, false);
+    expect(keys.length).toBeGreaterThan(3);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(hours(chart, 900)).toEqual({ room: 30, lines: 26, up: even, under: even, small: [], names: even.map(name), byRecharts: null });
+    const quarters = [0, 6, 12, 18, 24];
+    expect(hours(chart, 300)).toEqual({ room: 30, lines: 18, up: quarters, under: quarters, small: even.filter((hour) => hour % 6), names: quarters.map(name), byRecharts: null });
   });
 });
 

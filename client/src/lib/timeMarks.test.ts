@@ -3,7 +3,7 @@ process.env.TZ = "America/Los_Angeles";
 
 import { describe, expect, it } from "vitest";
 import type { TimezoneMode } from "../../../shared/const";
-import { LABEL_PX, timeMarks, type TimeMark, type TimeScale } from "./timeMarks";
+import { clockMarks, LABEL_PX, timeMarks, type TimeMark, type TimeScale } from "./timeMarks";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -18,6 +18,8 @@ function marks(from: Date | number, to: Date | number, { plot = 900, timezone = 
 }
 /** What each mark says, with a dot for a small one. */
 const said = (list: TimeMark[]) => list.map(({ label }) => label?.lines.join(" ").replace(/\u202f/g, " ") ?? "·");
+/** Half the width of a line of text. */
+const half = (text: string) => (text.length * 0.6 * LABEL_PX) / 2;
 
 /** Tuesday, 6 October 2026, 3:20 PM. */
 const END = new Date(2026, 9, 6, 15, 20);
@@ -92,7 +94,6 @@ describe("the timeline's time marks", () => {
   });
 
   it("never have labels that touch or leave the chart, whatever its width and the time", () => {
-    const half = (text: string) => (text.length * 0.6 * LABEL_PX) / 2;
     for (const span of [HOUR / 3, HOUR, 5 * HOUR, 11 * HOUR, 22.8 * HOUR, DAY, 1.9 * DAY, 3 * DAY, 7 * DAY, 11 * DAY, 14 * DAY, 17 * DAY, 30 * DAY]) {
       for (const plot of [168, 205, 240, 350, 472, 700, 830]) {
         for (const later of [0, 8.6, 8.7, 10.5, 13.75, 100]) {
@@ -110,6 +111,44 @@ describe("the timeline's time marks", () => {
             expect(edge - 2.99).toBeLessThanOrEqual(LEFT + plot + RIGHT + 1e-6);
           }
         }
+      }
+    }
+  });
+});
+
+describe("the marks over one 24-hour clock", () => {
+  /** The marks where the plot is `plot` px wide, with these charts' room on its right for half of the last label. */
+  const clock = (plot: number, timezone: TimezoneMode = "local") =>
+    clockMarks(Object.assign((minute: number) => LEFT + (plot * minute) / 1440, { domain: () => [0, 1440] }), LEFT + plot + 22, timezone);
+
+  it("are every 2 hours from midnight to midnight", () => {
+    const list = clock(818);
+    expect(list.map(({ time }) => time / 60)).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24]);
+    expect(said(list)).toEqual(["12 AM", "2 AM", "4 AM", "6 AM", "8 AM", "10 AM", "12 PM", "2 PM", "4 PM", "6 PM", "8 PM", "10 PM", "12 AM"]);
+    expect(said(clock(818, "utc"))).toEqual(["00:00", "02:00", "04:00", "06:00", "08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00", "22:00", "00:00"]);
+    expect([list[0]!.x, list.at(-1)!.x]).toEqual([LEFT, LEFT + 818]);
+  });
+
+  it("name fewer hours on a phone, but are all still there", () => {
+    expect(said(clock(258))).toEqual(["12 AM", "·", "4 AM", "·", "8 AM", "·", "12 PM", "·", "4 PM", "·", "8 PM", "·", "12 AM"]);
+    expect(said(clock(218))).toEqual(["12 AM", "·", "·", "6 AM", "·", "·", "12 PM", "·", "·", "6 PM", "·", "·", "12 AM"]);
+    // "04:00" is wider than "4 AM", so it takes a little more to fit.
+    expect(said(clock(240)).filter((words) => words !== "·")).toHaveLength(7);
+    expect(said(clock(240, "utc")).filter((words) => words !== "·")).toEqual(["00:00", "06:00", "12:00", "18:00", "00:00"]);
+  });
+
+  it("have every label in the middle of its mark, without touching another or leaving the chart", () => {
+    for (let plot = 120; plot <= 900; plot++) {
+      for (const timezone of ["local", "utc"] as const) {
+        const labelled = clock(plot, timezone).filter(({ label }) => label);
+        let edge = 0;
+        for (const { x, label } of labelled) {
+          expect(label!.x).toBe(x);
+          expect(x - half(label!.lines[0]!)).toBeGreaterThanOrEqual(edge);
+          edge = x + half(label!.lines[0]!) + 7.99;
+        }
+        expect(edge - 7.99).toBeLessThanOrEqual(LEFT + plot + 22);
+        expect([labelled[0]!.time, labelled.at(-1)!.time]).toEqual([0, 1440]);
       }
     }
   });

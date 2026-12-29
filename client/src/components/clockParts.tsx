@@ -3,11 +3,13 @@
  * return Recharts' own parts, not components: it only sees the ones that sit
  * directly in a chart, and draws nothing for one inside a component.
  */
-import { CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts";
+import { CartesianGrid, Customized, ReferenceLine, XAxis, YAxis } from "recharts";
 import type { TimezoneMode } from "../../../shared/const";
+import { TimeAxis } from "@/components/TimeAxis";
 import { NOT_IN_PNG } from "@/lib/export";
 import { BAND_COLORS, GLUCOSE_LIMITS } from "@/lib/glucose";
-import { formatHour, formatTimeOfDay } from "@/lib/timezone";
+import { clockMarks } from "@/lib/timeMarks";
+import { formatTimeOfDay } from "@/lib/timezone";
 
 /** The timeline's teal while in range, and the colours of high and low readings beyond the limits. */
 export const ZONE_COLORS = { high: BAND_COLORS.high, inRange: "oklch(0.72 0.15 180)", low: BAND_COLORS.low } as const;
@@ -15,37 +17,20 @@ export const ZONE_COLORS = { high: BAND_COLORS.high, inRange: "oklch(0.72 0.15 1
 export const MEDIAN = "oklch(0.88 0.01 264)";
 const NOW = "oklch(0.75 0.02 264)";
 
-const EVERY_THREE_HOURS = Array.from({ length: 9 }, (_, i) => i * 180);
-
-/** The top margin holds the "Now" label. The right one fits half of the closing "12 AM"; without it, Recharts drops most of the labels. */
+/** The top margin holds the "Now" label, and the right one half of the closing "12 AM". */
 export const CLOCK_MARGIN = { top: 20, right: 22, left: 0, bottom: 0 };
 
-export const clockGrid = () => (
-  <CartesianGrid
-    strokeDasharray="3 3"
-    stroke="oklch(0.25 0.02 264)"
-    strokeOpacity={0.5}
-    // Left to itself, Recharts spaces these by the labels' width in another font, so they can miss the hours shown.
-    verticalCoordinatesGenerator={({ offset }) => EVERY_THREE_HOURS.map((minute) => offset.left! + (offset.width! * minute) / 1440)}
-  />
-);
+/** Lines at the glucose levels, and at the hours with their names. No key here can be in `clockAxes` too: Recharts puts all the parts in one list. */
+export const clockGrid = (timezone: TimezoneMode) => [
+  <CartesianGrid key="levels" vertical={false} strokeDasharray="3 3" stroke="oklch(0.25 0.02 264)" strokeOpacity={0.5} />,
+  <Customized key="hours" component={TimeAxis} marksFor={clockMarks} timezone={timezone} />,
+];
 
 export const veryLowLine = () => <ReferenceLine y={GLUCOSE_LIMITS.veryLow} stroke={BAND_COLORS.low} strokeDasharray="4 4" strokeOpacity={0.4} />;
 
-/** The hours along the bottom, and glucose up the side. */
-export const clockAxes = (timezone: TimezoneMode, { domain, ticks }: { domain: [number, number]; ticks: number[] }) => [
-  <XAxis
-    key="hours"
-    dataKey="minute"
-    type="number"
-    domain={[0, 1440]}
-    ticks={EVERY_THREE_HOURS}
-    interval="equidistantPreserveStart"
-    tickFormatter={(minute) => formatHour(minute / 60, timezone)}
-    stroke="oklch(0.45 0.02 264)"
-    tick={{ fontSize: 11, fontFamily: "Fira Code" }}
-    height={30}
-  />,
+/** The clock along the bottom, whose hours `clockGrid` has, and glucose up the side. */
+export const clockAxes = ({ domain, ticks }: { domain: [number, number]; ticks: number[] }) => [
+  <XAxis key="clock" dataKey="minute" type="number" domain={[0, 1440]} stroke="oklch(0.45 0.02 264)" tick={false} tickLine={false} height={30} />,
   <YAxis key="glucose" domain={domain} ticks={ticks} stroke="oklch(0.45 0.02 264)" tick={{ fontSize: 11, fontFamily: "Fira Code" }} />,
 ];
 
