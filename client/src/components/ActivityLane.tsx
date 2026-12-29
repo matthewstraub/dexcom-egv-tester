@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useState, type PointerEvent, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useState, type PointerEvent, type Ref } from "react";
 import {
   ArrowDownRight, ArrowUpRight, Bell, Droplet, Footprints, HeartPulse, StickyNote, Syringe, Utensils, WifiOff,
   type LucideIcon,
@@ -10,6 +10,7 @@ import {
 } from "@/lib/activity";
 import { NOT_IN_PNG } from "@/lib/export";
 import { BAND_COLORS } from "@/lib/glucose";
+import { timeMarks, type TimeScale } from "@/lib/timeMarks";
 import { formatDayLabel } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 
@@ -78,11 +79,13 @@ export interface LanePick {
 
 interface ActivityLaneProps {
   activity: Activity;
+  timezone: TimezoneMode;
   /** How far the alerts reach. They run an hour behind, so the lane stops there rather than look empty. */
   coveredTo: number;
   onPick: (pick: LanePick | null) => void;
   // Recharts adds these to anything drawn inside a chart.
-  xAxisMap?: Record<string, { scale: (value: number) => number }>;
+  width?: number;
+  xAxisMap?: Record<string, { scale: TimeScale }>;
   offset?: { left: number; top: number; width: number; height: number };
 }
 
@@ -90,7 +93,7 @@ interface ActivityLaneProps {
  * Alerts and logged events under a chart, on its time axis. Drawn by Recharts,
  * inside its SVG, so the lane lines up at any width and is in the saved PNG.
  */
-export function ActivityLane({ activity: { marks, alertsNote, eventsNote, why }, coveredTo, onPick, xAxisMap, offset }: ActivityLaneProps) {
+export function ActivityLane({ activity: { marks, alertsNote, eventsNote, why }, timezone, coveredTo, onPick, width: chartWidth, xAxisMap, offset }: ActivityLaneProps) {
   const [guide, setGuide] = useState<number | null>(null);
   // A finger leaves the details up. Touching anywhere else puts them away.
   useEffect(() => {
@@ -106,6 +109,8 @@ export function ActivityLane({ activity: { marks, alertsNote, eventsNote, why },
 
   const { left, top, width, height } = offset!;
   const { scale } = Object.values(xAxisMap!)[0]!;
+  /** Where the chart's labelled time marks are. Their lines run on through the lane. */
+  const lines = useMemo(() => timeMarks(scale, chartWidth!, timezone).filter((m) => m.label).map((m) => m.x), [scale, chartWidth, timezone]);
   const right = left + width;
   const laneTop = top + height;
   const x = (time: number) => Math.min(right, Math.max(left, scale(time)));
@@ -128,16 +133,16 @@ export function ActivityLane({ activity: { marks, alertsNote, eventsNote, why },
         const bars = row === "low" || row === "high";
         const icons = bars ? null : placeIcons(mine.map((m) => x(m.time)), ICON_PX, right);
         const loaded = !(row === "logged" ? eventsNote : alertsNote);
+        const wide = (text: string) => text.length * CHAR_PX + 2 * WHY_PAD_PX;
+        const words = !mine.length && loaded ? why.rows[row].find((text) => wide(text) <= covered) ?? why.rows[row].at(-1)! : null;
+        /** The time lines leave words and notes clear, to keep them easy to read. */
+        const linesFrom = !loaded ? Infinity : words ? left + wide(words) : left;
         return (
           <g key={row}>
             <rect x={left} y={y - ROW_PX / 2 + 1} width={covered} height={ROW_PX - 2} rx={2} fill="oklch(0.3 0.02 264)" fillOpacity={0.35} />
             <text x={left - 8} y={y} dy="0.32em" textAnchor="end" fill="oklch(0.58 0.02 264)" fontSize={10} fontFamily="Fira Code">{label}</text>
-            {!mine.length && loaded && (
-              // Edged in the row's own colour, so the chart's time lines don't run through the words.
-              <text x={left + WHY_PAD_PX} y={y} dy="0.32em" fill="oklch(0.58 0.02 264)" fontSize={10} fontFamily="Fira Code" strokeWidth={4} style={{ stroke: "color-mix(in srgb, oklch(0.3 0.02 264) 35%, var(--card))", paintOrder: "stroke" }}>
-                {why.rows[row].find((words) => words.length * CHAR_PX + 2 * WHY_PAD_PX <= covered) ?? why.rows[row].at(-1)}
-              </text>
-            )}
+            {lines.map((at) => at >= linesFrom && <line key={at} x1={at} x2={at} y1={y - ROW_PX / 2} y2={y + ROW_PX / 2} stroke="oklch(0.3 0.02 264)" />)}
+            {words && <text x={left + WHY_PAD_PX} y={y} dy="0.32em" fill="oklch(0.58 0.02 264)" fontSize={10} fontFamily="Fira Code">{words}</text>}
             {mine.map((m, i) => {
               const color = MARK_COLORS[m.kind];
               if (bars) {

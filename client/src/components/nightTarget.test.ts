@@ -46,14 +46,14 @@ const props = (records: ReturnType<typeof readings>, targets = NIGHT, yRange = {
 const timeline = (...args: Parameters<typeof props>) => renderToStaticMarkup(createElement(EgvChart, props(...args)));
 const averageDay = (...args: Parameters<typeof props>) => renderToStaticMarkup(createElement(AverageDayChart, { ...props(...args), days: 4 }));
 
-/** The plot's edges, read off the grid that Recharts draws. */
+/** The plot's edges, read off a grid line and the glucose axis that Recharts draws. */
 function plot(markup: string) {
-  const line = (way: string, names: string[]) => {
-    const [tag] = new RegExp(`(?<=recharts-cartesian-grid-${way}">)<line [^>]*>`).exec(markup)!;
-    return names.map((name) => Number(new RegExp(` ${name}="([\\d.]+)"`).exec(tag)![1])) as [number, number];
+  const line = (after: string, names: string[]) => {
+    const [, tag] = new RegExp(`${after}.*?(<line [^>]*>)`, "s").exec(markup)!;
+    return names.map((name) => Number(new RegExp(` ${name}="([\\d.]+)"`).exec(tag!)![1])) as [number, number];
   };
-  const [left, right] = line("horizontal", ["x1", "x2"]);
-  const [top, bottom] = line("vertical", ["y1", "y2"]).sort((a, b) => a - b) as [number, number];
+  const [left, right] = line("recharts-cartesian-grid-horizontal", ["x1", "x2"]);
+  const [top, bottom] = line("recharts-yAxis", ["y1", "y2"]);
   return { left, right, top, bottom, y: (value: number, { min, max } = { min: 40, max: 350 }) => bottom - ((value - min) / (max - min)) * (bottom - top) };
 }
 /** The corners of a shape inside the band's markup. */
