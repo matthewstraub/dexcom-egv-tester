@@ -145,3 +145,38 @@ export function describeComparison(c: Comparison, timezone: TimezoneMode, newest
   if (!frames.length && part && !isAllDay) frames.push(frame("average", "Changed most", part));
   return { headline, details, frames };
 }
+
+/** What to call the later period: a range that's over isn't "now". */
+export const laterName = (now: Window) => (Date.now() - parseUtc(now.end) < DAY_MS ? "Now" : "After");
+
+/** One number of both periods, as it's shown. */
+export interface ChangeRow {
+  label: string;
+  unit?: string;
+  band?: "inRange" | "high" | "low";
+  change: Change;
+  format: (value: number) => string;
+  /** How far apart they are, or null when they're shown as the same. */
+  apart: string | null;
+  /** Which way is better, if either is. */
+  better?: "more" | "less";
+}
+
+export function changeRows({ inRange, low, high, mean, cv, gmi }: Comparison): ChangeRow[] {
+  const share = (label: string, band: ChangeRow["band"], change: Change, better: ChangeRow["better"]): ChangeRow => ({ label, band, change, better, format: formatShare, apart: change.now === change.before ? null : `${timeADay(change)} a day` });
+  /** The difference between the numbers as they're shown, so it adds up. */
+  const number = (label: string, change: Change, digits: number, rest: Partial<ChangeRow>): ChangeRow => {
+    const apart = Math.abs(Number(change.now.toFixed(digits)) - Number(change.before.toFixed(digits))).toFixed(digits);
+    return { label, change, format: (value) => value.toFixed(digits), apart: Number(apart) ? apart : null, ...rest };
+  };
+  const percent = (value: number) => `${value.toFixed(1)}%`;
+  return [
+    share("In range", "inRange", inRange, "more"),
+    share("High", "high", high, "less"),
+    share("Low", "low", low, "less"),
+    // Lower isn't always better for these two: it can come from lows.
+    number("Average", mean, 0, { unit: "mg/dL" }),
+    ...(gmi ? [number("GMI", gmi, 1, { format: percent })] : []),
+    number("CV", cv, 1, { format: percent, better: "less" }),
+  ];
+}

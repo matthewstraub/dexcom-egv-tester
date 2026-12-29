@@ -11,12 +11,13 @@ import { AverageDayChart } from "@/components/AverageDayChart";
 import { BELOW_EACH_DAY, EachDayChart } from "@/components/EachDayChart";
 import { CompareView, EarlierPicker } from "@/components/CompareView";
 import { EmptyView } from "@/components/EmptyView";
+import { ExportMenu } from "@/components/ExportMenu";
 import { GlucoseStatsTable, STATS_TABLE_HEIGHT, StatsLegend, type StatsGrouping } from "@/components/GlucoseStatsTable";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { LiveGlucoseCard } from "@/components/LiveGlucoseCard";
 import { ChartRangeControl } from "@/components/ChartRangeControl";
 import { TargetControl } from "@/components/TargetControl";
-import { describeWindow, GlucoseSummaryCard } from "@/components/GlucoseSummaryCard";
+import { GlucoseSummaryCard } from "@/components/GlucoseSummaryCard";
 import { PatternsCard } from "@/components/PatternsCard";
 import { SpotlightKey } from "@/components/SpotlightFrames";
 import { LANE_PX } from "@/components/ActivityLane";
@@ -28,7 +29,7 @@ import { whyEmpty } from "@/lib/whyEmpty";
 import { COMPARE_MIN_DAYS, comparePeriods } from "@/lib/compare";
 import { periodNames } from "@/lib/compareWords";
 import { parseUtc } from "@/lib/glucose";
-import { summarizeGlucose } from "@/lib/glucoseStats";
+import { describeWindow, summarizeGlucose } from "@/lib/glucoseStats";
 import { PROFILE_MIN_DAYS } from "@/lib/dayProfile";
 import { mergeLiveReadings } from "@/lib/mergeLiveReadings";
 import { findPatterns, PATTERNS_MIN_DAYS } from "@/lib/patterns";
@@ -40,11 +41,11 @@ import {
   inputToApiDate, apiDateToInput,
 } from "@/lib/timezone";
 import {
-  Activity, CheckCircle2, Circle, Clock, Download, ExternalLink, FileJson, FileSpreadsheet,
-  Image, Loader2, Plug, PlugZap, Terminal, Unplug, XCircle, Globe, FlaskConical,
-  Lock, LogOut, ShieldCheck,
+  Activity, CheckCircle2, Circle, Clock, ExternalLink, Loader2, Plug, PlugZap,
+  Terminal, Unplug, XCircle, Globe, FlaskConical, Lock, LogOut, ShieldCheck,
 } from "lucide-react";
-import { exportCsv, exportJson, exportChartPng, type ChartExportMeta } from "@/lib/export";
+import { chartOnPaper, exportChartPng, exportCsv, exportPdf, type ChartExportMeta } from "@/lib/export";
+import { makeReport, type ReportView } from "@/lib/report";
 import type { ChartHandle } from "@/hooks/useFinishableChart";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -543,12 +544,6 @@ export default function Home() {
     toast.success("CSV exported successfully");
   };
 
-  const handleExportJson = () => {
-    if (!egvQuery.data) { toast.error("No data to export"); return; }
-    exportJson(egvQuery.data, dexcomEnv);
-    toast.success("JSON exported successfully");
-  };
-
   const handleExportChart = async () => {
     // Exports the chart on screen; the statistics, and a range too short for the average day, have none.
     const chart = chartRef.current?.finish();
@@ -571,6 +566,29 @@ export default function Home() {
     const success = await exportChartPng(chart, dexcomEnv, meta);
     if (success) toast.success("Chart exported as PNG");
     else toast.error("Failed to export chart");
+  };
+
+  /** The summary, what the card is showing and the patterns, on one page of paper. */
+  const handleExportPage = async () => {
+    const chart = chartRef.current;
+    const title = view === "average" ? (dayDrawing === "each" ? "Each day" : "Average day") : view === "compare" ? "Average at each time of day" : "Timeline";
+    const shown: ReportView | null =
+      view === "stats" ? { kind: "stats", by: statsBy }
+      : view === "alerts" ? { kind: "alerts", activity, days: rangeDays! }
+      : chart ? {
+          kind: "chart", title, caption: chart.caption ?? "", draw: (size) => chartOnPaper(chart, size),
+          compared: view === "compare" && compared ? { comparison: compared.comparison, before: earlier } : undefined,
+        }
+      : null;
+    if (!shown || !summary) { toast.error("There's nothing to put on the page yet"); return; }
+    try {
+      const file = await makeReport({ summary, records: egvRecords!, liveCount, window: { start: apiStartDate, end: apiEndDate }, timezone, targets, env: dexcomEnv, view: shown, findings });
+      exportPdf(file, dexcomEnv);
+      toast.success("Your page is ready as a PDF");
+    } catch (err) {
+      console.error("The page couldn't be saved:", err);
+      toast.error("Failed to save the page");
+    }
   };
 
   const officialRecords: any[] | undefined = egvQuery.data?.records;
@@ -817,25 +835,10 @@ export default function Home() {
                     <Activity className="h-4 w-4 shrink-0 text-primary" />EGV Query
                     {recordCount > 0 && <Badge variant="secondary" className="font-mono text-xs ml-2">{recordCount} records{liveCount > 0 ? ` · ${liveCount} live` : ""}</Badge>}
                   </CardTitle>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    {recordCount > 0 && (
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Button variant="outline" size="sm" onClick={handleExportCsv} className="h-7 px-2 text-xs font-mono gap-1.5">
-                          <FileSpreadsheet className="h-3 w-3" />CSV
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={handleExportJson} className="h-7 px-2 text-xs font-mono gap-1.5">
-                          <FileJson className="h-3 w-3" />JSON
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={handleExportChart} className="h-7 px-2 text-xs font-mono gap-1.5">
-                          <Image className="h-3 w-3" />PNG
-                        </Button>
-                      </div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-mono text-muted-foreground">
-                      <Clock className="h-3 w-3 shrink-0" />
-                      <span>Times shown in <span className="text-blue-400">{tzLabel}</span></span>
-                      {timezone === "local" && <span className="text-[10px]">({localName})</span>}
-                    </div>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-mono text-muted-foreground">
+                    <Clock className="h-3 w-3 shrink-0" />
+                    <span>Times shown in <span className="text-blue-400">{tzLabel}</span></span>
+                    {timezone === "local" && <span className="text-[10px]">({localName})</span>}
                   </div>
                 </div>
               </CardHeader>
@@ -926,7 +929,8 @@ export default function Home() {
                         <SegmentedControl label="View" value={view} options={DATA_VIEWS} onChange={setView} />
                         <span className="text-xs font-mono text-muted-foreground max-sm:hidden">({tzLabel})</span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
+                      {/* On a phone it's as wide as the card, so the download button at its end is always in the corner. */}
+                      <div className="flex flex-wrap items-center gap-2 max-sm:grow">
                         {view === "average" && comparesDays && <SegmentedControl label="Draw" value={dayDrawing} options={DAY_DRAWINGS} onChange={setDayDrawing} />}
                         {view === "stats" && comparesDays && <SegmentedControl label="Group by" value={statsBy} options={STATS_GROUPINGS} onChange={setStatsBy} />}
                         {view === "alerts" && <SegmentedControl label="Show" value={activityLayout} options={ACTIVITY_LAYOUTS} onChange={setActivityLayout} />}
@@ -938,6 +942,11 @@ export default function Home() {
                         )}
                         {isAdmin && view !== "alerts" && <TargetControl targets={targets} />}
                         {isAdmin && view !== "stats" && view !== "alerts" && <ChartRangeControl range={chartRange} />}
+                        <ExportMenu
+                          chart={chartRef} disabled={egvQuery.isFetching} onSaveImage={handleExportChart} onSaveReadings={handleExportCsv} onSavePage={handleExportPage}
+                          hasTable={view === "alerts" || (view === "stats" && comparesDays)}
+                          whyNoChart={view === "stats" ? "Statistics has no chart" : view === "alerts" ? "Alerts has no chart" : "There's no chart to save yet"}
+                        />
                       </div>
                     </div>
                   </CardHeader>
@@ -1013,10 +1022,10 @@ export default function Home() {
 
             {devices.map((device) => <AlertSettingsCard key={device.name} device={device} timezone={timezone} />)}
 
-            {egvQuery.data && <JsonViewer data={egvQuery.data} title={`Response \u2014 GET /v3/users/self/egvs (${dexcomEnv})`} maxHeight="500px" />}
-            {dataRange.data && <JsonViewer data={dataRange.data} title={`Response \u2014 GET /v3/users/self/dataRange (${dexcomEnv})`} maxHeight="300px" />}
+            {egvQuery.data && <JsonViewer data={egvQuery.data} path="egvs" env={dexcomEnv} maxHeight="500px" />}
+            {dataRange.data && <JsonViewer data={dataRange.data} path="dataRange" env={dexcomEnv} maxHeight="300px" />}
             {([["devices", devicesQuery.data], ["alerts", alertsQuery.data], ["events", eventsQuery.data]] as const).map(
-              ([path, data]) => data && <JsonViewer key={path} data={data} title={`Response \u2014 GET /v3/users/self/${path} (${dexcomEnv})`} maxHeight="500px" startCollapsed />
+              ([path, data]) => data && <JsonViewer key={path} data={data} path={path} env={dexcomEnv} maxHeight="500px" startCollapsed />
             )}
           </TabsContent>
 

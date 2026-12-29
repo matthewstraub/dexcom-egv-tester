@@ -21,7 +21,7 @@ The whole site sits behind a password. A **viewer** password opens the EGV Data 
 - **Raw response viewer** with syntax highlighting, so you can see exactly what Dexcom returned.
 - **Live current glucose (Production, optional)** — the official API runs an hour behind. With Dexcom Share credentials configured, a card above the tabs shows the latest reading, its trend and its age, refreshed every minute, and queries that run up to the present are extended with Share readings, drawn dashed. Share is unofficial; see [DOCUMENTATION.md §3.4](DOCUMENTATION.md#34-dexcom-share-optional).
 - **Sign-in with two roles** — viewer and admin passwords, signed session cookies, and a limit on failed attempts, all enforced on the server for every page and API call. HTTPS is enforced with an HSTS header.
-- **Exports** — CSV (with a `source` column marking live readings), raw JSON, and a PNG of the chart on screen with a metadata header.
+- **Exports**, each next to what it saves — a PNG of the chart on screen with a metadata header, the readings as CSV (with a `source` column marking live ones), one letter-size page as a PDF to print or send, with the summary, what's on screen and the patterns, and each raw response as JSON.
 
 ---
 
@@ -83,8 +83,8 @@ Without a `DATABASE_URL` the app still boots, but the EGV Data tab stays disable
 ```
 client/src/
   pages/            Home (tabs), NotFound
-  components/       EgvChart, TargetBand, ActivityLane, AverageDayChart, EachDayChart, clockParts, GlucoseStatsTable, ActivityView, GlucoseSummaryCard, PatternsCard, SpotlightFrames, CompareView, EmptyView, AlertSettingsCard, LiveGlucoseCard, SegmentedControl, TargetControl, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
-  lib/              timezone, export, glucose, targets, glucoseStats, dayProfile, eachDay, patterns, patternWords, compare, compareWords, activity, alertSettings, whyEmpty, mergeLiveReadings, chartAxis, queryWindow, trpc, utils
+  components/       EgvChart, TargetBand, ActivityLane, AverageDayChart, EachDayChart, clockParts, GlucoseStatsTable, ActivityView, GlucoseSummaryCard, PatternsCard, SpotlightFrames, CompareView, ExportMenu, EmptyView, AlertSettingsCard, LiveGlucoseCard, SegmentedControl, TargetControl, ChartRangeControl, JsonViewer, ErrorBoundary, ui/ (shadcn)
+  lib/              timezone, export, report, pdf, glucose, targets, glucoseStats, dayProfile, eachDay, patterns, patternWords, compare, compareWords, activity, alertSettings, whyEmpty, mergeLiveReadings, chartAxis, queryWindow, trpc, utils
   hooks/            useFinishableChart, useNow, useComposition, useMobile, usePersistFn
 server/
   dexcom.ts         Dexcom service layer: tokens, refresh, API calls

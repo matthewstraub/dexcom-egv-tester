@@ -42,7 +42,7 @@ vi.stubGlobal("document", {
 });
 
 // Now import the module after mocks are in place
-const { exportChartPng, exportCsv, exportJson, NOT_IN_PNG, TOUCH_MARKS } = await import("./export");
+const { chartOnPaper, exportChartPng, exportCsv, exportJson, exportPdf, forPaper, NOT_IN_PNG, TOUCH_MARKS } = await import("./export");
 
 const sampleRecords = [
   {
@@ -161,7 +161,7 @@ describe("export utilities", () => {
   describe("exportJson", () => {
     it("creates blob with JSON content", () => {
       const data = { records: sampleRecords, userId: "test-user" };
-      exportJson(data, "sandbox");
+      exportJson(data, "egvs", "sandbox");
 
       const json = capturedBlobContent[0];
       const parsed = JSON.parse(json);
@@ -170,17 +170,27 @@ describe("export utilities", () => {
     });
 
     it("creates blob with JSON mime type", () => {
-      exportJson({ records: [] }, "sandbox");
+      exportJson({ records: [] }, "egvs", "sandbox");
       expect(capturedBlobType).toBe("application/json;charset=utf-8;");
     });
 
     it("triggers download", () => {
-      exportJson({ records: [] }, "production");
+      exportJson({ records: [] }, "egvs", "production");
       expect(mockClick).toHaveBeenCalledOnce();
     });
 
+    it("is named after what was asked for", () => {
+      const names: string[] = [];
+      const link = { click() { names.push(this.download); }, download: "", href: "" };
+      vi.stubGlobal("document", { ...document, createElement: () => link });
+      for (const path of ["egvs", "dataRange", "alerts"]) exportJson({}, path, "production");
+      exportPdf(new Uint8Array([1]), "sandbox");
+      expect(names.map((name) => name.replace(/\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d/, "TIME"))).toEqual(["dexcom-egvs_production_TIME.json", "dexcom-dataRange_production_TIME.json", "dexcom-alerts_production_TIME.json", "dexcom-report_sandbox_TIME.pdf"]);
+      expect(capturedBlobType).toBe("application/pdf");
+    });
+
     it("formats JSON with indentation", () => {
-      exportJson({ key: "value" }, "sandbox");
+      exportJson({ key: "value" }, "egvs", "sandbox");
       const json = capturedBlobContent[0];
       expect(json).toContain("\n");
       expect(json).toContain("  ");
@@ -248,6 +258,52 @@ describe("export utilities", () => {
       };
       expect(await save(900)).toEqual({ image: [1800, 800], chart: 80, text: 80 });
       expect(await save(300)).toEqual({ image: [600, 952], chart: 156, text: 156 });
+    });
+  });
+
+  describe("the chart on paper", () => {
+    it("turns greys round and darkens the rest, so all of it shows on white", () => {
+      const lightness = (color: string) => Number(/oklch\(([\d.]+)/.exec(forPaper(color))![1]);
+      // The card, the grid, then the axis, quiet text and the median.
+      expect([0.19, 0.25, 0.45, 0.58, 0.88].map((l) => lightness(`oklch(${l} 0.02 264)`))).toEqual([0.991, 0.925, 0.532, 0.461, 0.296]);
+      expect(forPaper("oklch(0.72 0.15 180)")).toBe("oklch(0.59 0.15 180)");
+      expect(lightness("oklch(0.1 0.01 264)")).toBe(1);
+    });
+
+    it("changes every colour in some text, and nothing else in it", () => {
+      expect(forPaper('<path stroke="oklch(0.75 0.15 60)" fill="none"/><path fill="oklch(0.5 0.21 25)" d="M0.75 0.15"/><rect fill="#ffffff"/>')).toBe(
+        '<path stroke="oklch(0.615 0.15 60)" fill="none"/><path fill="oklch(0.41 0.21 25)" d="M0.75 0.15"/><rect fill="#ffffff"/>');
+    });
+
+    it("is copied at the size of the page, on white, in three times as many dots", async () => {
+      const label = { textContent: "12 AM", childElementCount: 0, getNumberOfChars: () => 5, getStartPositionOfChar: () => ({ x: 40, y: 300 }), getCTM: () => ({}), remove() {} };
+      const backdrop: Record<string, string> = {};
+      const copy = { setAttribute() {}, insertBefore() {}, querySelectorAll: () => [label], remove() {} };
+      const svg = { cloneNode: () => copy, getBoundingClientRect: () => size, after() {} };
+      let size = { width: 300, height: 320 };
+      const written: string[] = [];
+      const drawn: unknown[] = [];
+      const ctx = {
+        scale() {}, save() {}, restore() {}, translate() {}, transform() {}, fillStyle: "", fillText() { written.push(ctx.fillStyle); },
+        fillRect: (...at: number[]) => drawn.push([ctx.fillStyle, ...at]), drawImage: (_: unknown, ...at: number[]) => drawn.push(["chart", ...at]),
+      };
+      const made: unknown[] = [];
+      const canvas = { width: 0, height: 0, getContext: () => ctx, toBlob: (done: (b: Blob) => void, ...how: unknown[]) => (made.push(...how), done(new OriginalBlob(["jpeg"]))) };
+      vi.stubGlobal("document", { ...document, createElementNS: () => ({ setAttribute: (name: string, value: string) => (backdrop[name] = value) }), createElement: () => canvas });
+      vi.stubGlobal("window", { getComputedStyle: () => ({ fill: "oklch(0.45 0.02 264)" }) });
+      vi.stubGlobal("XMLSerializer", class { serializeToString() { return ""; } });
+      vi.stubGlobal("Image", class { onload = () => {}; set src(_: string) { this.onload(); } });
+      const chart = { copyAt: (asked: typeof size, take: (box: unknown) => unknown) => { size = asked; try { return take({ querySelector: () => svg }); } finally { size = { width: 300, height: 320 }; } } };
+
+      const picture = await chartOnPaper(chart as never, { width: 782, height: 460 });
+      expect([picture!.width, picture!.height, canvas.width, canvas.height]).toEqual([2346, 1380, 2346, 1380]);
+      expect(new TextDecoder().decode(picture!.bytes)).toBe("jpeg");
+      expect(made).toEqual(["image/jpeg", 0.92]);
+      expect(backdrop.fill).toBe("#ffffff");
+      // The chart stops 4px short of the edge, where its last label can run over it.
+      expect(drawn).toEqual([["#ffffff", 0, 0, 782, 460], ["chart", 0, 0, 778, 460]]);
+      expect(written).toEqual(["oklch(0.532 0.02 264)"]);
+      expect(await chartOnPaper({ copyAt: () => null } as never, { width: 782, height: 460 })).toBeNull();
     });
   });
 });

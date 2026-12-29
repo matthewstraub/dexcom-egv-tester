@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import { TARGETS_DEFAULT } from "../../../shared/const";
 import {
   bandTime,
+  describeWindow,
   formatActivePct,
   formatDuration,
   formatShare,
   gmiFromMean,
   READING_INTERVAL_MS,
   summarizeGlucose,
+  summaryStats,
 } from "./glucoseStats";
 
 const START = Date.UTC(2026, 9, 1, 0, 0, 0);
@@ -126,5 +128,33 @@ describe("formatting", () => {
   it("states band time per day for windows of a day or more", () => {
     expect(bandTime(0.06, 14 * DAY)).toEqual({ ms: 0.06 * DAY, perDay: true });
     expect(bandTime(0.5, 6 * HOUR)).toEqual({ ms: 3 * HOUR, perDay: false });
+  });
+});
+
+describe("the summary's numbers as they're shown", () => {
+  it("have their units and goals", () => {
+    const s = summarizeGlucose(series(Array.from({ length: 14 * 288 }, (_, i) => (i % 2 ? 100 : 180))), window(14 * DAY), TARGETS_DEFAULT)!;
+    expect(summaryStats(s)).toEqual([
+      { label: "Average", value: "140", unit: "mg/dL", notes: ["goal <154"] },
+      { label: "GMI · est. A1C", value: "6.7%", notes: ["goal <7%"] },
+      { label: "Std deviation", value: "40", unit: "mg/dL", notes: [] },
+      { label: "CV · variability", value: "28.6%", notes: ["goal ≤36%"] },
+      { label: "CGM active", value: "100%", notes: ["goal ≥70%", "no gaps"] },
+    ]);
+  });
+
+  it("say what's missing in a short range with a gap", () => {
+    const s = summarizeGlucose([...series(Array(12).fill(120)), ...series(Array(12).fill(120), START + 3 * HOUR)], window(4 * HOUR), TARGETS_DEFAULT)!;
+    const [, gmi, , , active] = summaryStats(s);
+    expect(gmi).toEqual({ label: "GMI · est. A1C", value: "N/A", notes: ["needs 14+ days"] });
+    expect(active!.notes).toEqual(["goal ≥70%", "longest gap 2h 5m"]);
+  });
+
+  it("have no value while there's no summary", () => {
+    expect(summaryStats(null).map(({ value }) => value)).toEqual(Array(5).fill(undefined));
+  });
+
+  it("come with the range's length in words", () => {
+    expect([DAY, 1.5 * DAY, 3 * DAY, 7.5 * DAY].map(describeWindow)).toEqual(["24 hours", "36 hours", "3 days", "7.5 days"]);
   });
 });

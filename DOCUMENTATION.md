@@ -1,6 +1,6 @@
 # Dexcom EGV Tester — Technical Documentation
 
-**Version**: 2.26  
+**Version**: 2.27  
 **Last Updated**: December 28, 2026
 
 ---
@@ -240,12 +240,13 @@ The table below maps each significant file to its responsibility in the applicat
 | `shared/const.ts` | Shared constants — Dexcom base URLs, environment types, timezone mode type, and the default chart range and targets with the bounds each must stay within |
 | `shared/dexcomActivity.ts` | The shape of Dexcom's alert, event and device records, as its documentation describes them |
 | `client/src/main.tsx` | tRPC client — sends the calls the page works without outside the request batch (§7.7), and sends the browser to sign-in on a `401` |
-| `client/src/pages/Home.tsx` | Main UI — live card, tabbed interface (Connect, EGV Data, API Info) with the admin-only tabs locked for viewers, environment and timezone toggles, quick ranges and date inputs, the card that switches between the timeline, average day, statistics, alerts and comparison, with its loading placeholder and what the patterns card points at on it (§7.3), export buttons, sign-out |
+| `client/src/pages/Home.tsx` | Main UI — live card, tabbed interface (Connect, EGV Data, API Info) with the admin-only tabs locked for viewers, environment and timezone toggles, quick ranges and date inputs, the card that switches between the timeline, average day, statistics, alerts and comparison, with its loading placeholder and what the patterns card points at on it (§7.3), what the download button saves (§7.4), sign-out |
 | `client/src/components/LiveGlucoseCard.tsx` | Current-reading card above the tabs (§7.7) |
 | `client/src/components/GlucoseSummaryCard.tsx` | Summary of the fetched range — average, GMI, variability, sensor coverage and the time-in-range bar, with day and night on their own when the night has its own target — and its own loading placeholder (§7.3) |
 | `client/src/components/PatternsCard.tsx` | What repeats in the range, in words: a tile each for lows, highs and the best day, with a square for each day, and its loading placeholder (§7.3) |
 | `client/src/components/SpotlightFrames.tsx` | The frames that point at a pattern on the timeline and the average day, or at what changed in the comparison, their entry in the legend, and the colours they share with the patterns card (§7.3) |
 | `client/src/components/CompareView.tsx` | The range against an earlier period: what changed in words, a time-in-range bar for each, both averages on one 24-hour clock and a table of the differences, with its loading placeholder; and the box that picks the earlier period's day (§7.3) |
+| `client/src/components/ExportMenu.tsx` | The download button in the corner of the chart's card, and the menu it opens: an image, the readings or a page to print (§7.4) |
 | `client/src/components/EmptyView.tsx` | Why a view has nothing to show, at the height of a chart, with a button that helps |
 | `client/src/components/EgvChart.tsx` | Recharts-based glucose timeline chart with target range highlighting, shaded highs and lows, and trend tooltips; live readings are a dashed second series; takes the vertical range as a prop, and the alerts and logged events for the lane under it (§7.3) |
 | `client/src/components/TargetBand.tsx` | The target range behind the timeline, the average day and the comparison, stepping to the night's where it has its own, and the shapes their shading is clipped to (§7.3) |
@@ -260,24 +261,26 @@ The table below maps each significant file to its responsibility in the applicat
 | `client/src/lib/mergeLiveReadings.ts` | Splices live readings onto official EGV records, with the consistency guard (§7.7) |
 | `client/src/lib/glucose.ts` | `glucoseBand()`, which puts a reading in its band given the target, the bands' names and colours, the fixed limits for very low and very high (`GLUCOSE_LIMITS`), trend arrows and `parseUtc()`, shared by the charts, the summary, the statistics and the live card |
 | `client/src/lib/targets.ts` | Which target applies when (§7.3): `targetFinder()` for a reading, `targetSpans()` for a range, `targetsOverDay()` for a 24-hour clock, and `targetsProblem()`, which says why one can't be saved |
-| `client/src/lib/glucoseStats.ts` | The summary's numbers: `summarizeGlucose()`, the goals shown beside them, and how they're formatted; `valueStats()` works out any group of readings, for the summary and the statistics alike (§7.3) |
+| `client/src/lib/glucoseStats.ts` | The summary's numbers: `summarizeGlucose()`, the goals shown beside them, and how they're formatted; `summaryStats()` puts them in words, for the summary card and the page to print; `valueStats()` works out any group of readings, for the summary and the statistics alike (§7.3) |
 | `client/src/lib/dayProfile.ts` | Readings grouped by time of day or weekday: `averageDay()` for the chart, `statsByHour()` and `statsByWeekday()` for the table, and the number of days they need (§7.3) |
 | `client/src/lib/eachDay.ts` | `eachDay()`: each day's readings by their time of day, in stretches without a gap, with the day's numbers; what weekdays and weekends come to; the day closest to a pointer; and what a press or a key picks (§7.3) |
 | `client/src/lib/patterns.ts` | `findPatterns()`: the hours at which highs and lows keep coming back, the best day, and how many lows were followed by a high; `countDays()` counts a pattern's days in another period (§7.3) |
 | `client/src/lib/patternWords.ts` | `describePatterns()`: the same as sentences, with a note for each day and what to point at on the charts (§7.3) |
 | `client/src/lib/compare.ts` | `comparePeriods()`: what changed from one period to another, and whether that's more than chance (§7.3) |
-| `client/src/lib/compareWords.ts` | `describeComparison()`: the same as sentences, with the hours to frame on the chart (§7.3) |
+| `client/src/lib/compareWords.ts` | `describeComparison()`: the same as sentences, with the hours to frame on the chart; `changeRows()`: every number before and after (§7.3) |
 | `client/src/lib/activity.ts` | Turns Dexcom's alert and event records into what's shown: `alertMarks()` and `eventMarks()`, the counts, and which marks a pointer is on (§7.3) |
 | `client/src/lib/alertSettings.ts` | `deviceSettings()`: which devices are in use, and their alert settings in words (§7.3) |
 | `client/src/lib/whyEmpty.ts` | `whyEmpty()`: why the lane's rows, and the alerts in the counts, have nothing in them (§7.3) |
-| `client/src/components/JsonViewer.tsx` | Syntax-highlighted JSON viewer for raw API responses, with a size cap (§7.6) |
+| `client/src/components/JsonViewer.tsx` | Syntax-highlighted JSON viewer for raw API responses, with a size cap, to copy or download them (§7.6) |
 | `client/src/lib/timezone.ts` | Timezone conversion utilities — UTC/local formatting, including times of day, days and weekday names, and input-to-API date conversion |
 | `client/src/components/ChartRangeControl.tsx` | Admin-only popover for setting the charts' vertical range (§7.3) |
 | `client/src/components/TargetControl.tsx` | Admin-only popover for setting the target range, by day and at night (§7.3) |
 | `client/src/lib/chartAxis.ts` | The charts' vertical range and ticks, and the timings that draw the timeline's official and live series as one stroke, then the shading |
 | `client/src/lib/queryWindow.ts` | The query windows: the last 24 hours by default, the quick ranges (`RANGE_PRESETS`), Dexcom's 30-day limit, and the earlier period a range is compared with (`earlierWindow()`, §7.3) |
-| `client/src/lib/export.ts` | Export utilities — CSV (with a `source` column), JSON, and PNG (SVG-to-Canvas) export of the chart on screen, its text drawn by the canvas (§7.4). `chartHeaderText()` builds the PNG header's text, reading the query window as UTC, and `layOutChartHeader()` fits it to the chart's width |
-| `client/src/hooks/useFinishableChart.ts` | Has a chart finish drawing at once, for the PNG export, and passes on what the image's header should say about its lines; used by every chart (§7.4) |
+| `client/src/lib/report.ts` | `makeReport()`: lays out the page to print, with the summary, what the chart's card is showing and the patterns (§7.4) |
+| `client/src/lib/pdf.ts` | `PdfPage`: writes a one-page PDF with text, shapes and pictures, and measures and wraps its text (§7.4) |
+| `client/src/lib/export.ts` | Export utilities — CSV (with a `source` column), JSON, and PNG (SVG-to-Canvas) export of the chart on screen, its text drawn by the canvas, and the same chart in colours for white paper (§7.4). `chartHeaderText()` builds the PNG header's text, reading the query window as UTC, and `layOutChartHeader()` fits it to the chart's width |
+| `client/src/hooks/useFinishableChart.ts` | Has a chart finish drawing at once, for the PNG export, or draws it for a moment at the size the page to print has room for, and passes on what to say about its lines where the legend isn't; used by every chart (§7.4) |
 | `client/src/hooks/useNow.ts` | The current time, refreshed on a timer, for the live card's "3 min ago" and the average day's "Now" line |
 | `render.yaml` | Render deployment configuration (Infrastructure as Code) |
 | `DEPLOY.md` | Step-by-step deployment guide for Render + TiDB Cloud |
@@ -471,19 +474,35 @@ The placeholders' animations are deliberately restricted to `opacity` and `trans
 
 ### 7.4 Export Options
 
-Three export formats are available once EGV data is loaded:
+Each export is next to what it saves. A download button in the top right corner of the chart's card opens a menu with the image, the readings and the page to print (`client/src/components/ExportMenu.tsx`). A raw response has its own Download button, beside Copy (§7.6).
 
 | Format | Contents | Filename Pattern |
 |--------|----------|-----------------|
 | **CSV** | All EGV record fields plus a formatted display time column, and a final `source` column (`official` or `share`) | `dexcom-egvs_<env>_<timestamp>.csv` |
-| **JSON** | Raw Dexcom API response with pretty-print indentation — official data only, without live readings | `dexcom-egvs_<env>_<timestamp>.json` |
+| **PDF** | One letter-size page to print or send: the summary, what the card is showing, and the patterns (below) | `dexcom-report_<env>_<timestamp>.pdf` |
+| **JSON** | A raw Dexcom API response with pretty-print indentation. For the readings that's official data only, without live ones | `dexcom-<what was asked for>_<env>_<timestamp>.json` |
 | **PNG** | The chart on screen, timeline, average day, each day or comparison, with a metadata header (date range, average glucose, record count) rendered at 2x resolution via SVG-to-Canvas. The statistics and alerts have no chart to export | `dexcom-chart_<env>_<timestamp>.png` |
+
+The download button is an icon without a word, because with one the card's controls would need another line on some tablets and laptops. On a phone it stays at the card's right edge in every view. It's off while readings load. In a view without a chart the image is greyed out, with the reason, and the page to print has the view's table instead.
+
+**Page to print**: `makeReport()` in `client/src/lib/report.ts` lays out 8.5 × 11 inches in the words the page uses, on white. In the middle is what the card is showing:
+
+| View | What the page has |
+|------|-------------------|
+| Timeline, average day, each day | The chart, with a caption in place of its legend. A day that's picked stays picked |
+| Compare | What changed in words, both averages on one chart, and the table of differences |
+| Statistics | The table by hour or by weekday, with the hours that have the night's target shaded |
+| Alerts | How often each alert and logged event came and when in the day, or why it didn't. The list can be any length, so the counts stand in for it |
+
+The summary and the patterns get the room they need, and the chart takes what's left between them, up to a shape that still looks like a chart. So everything always fits on one page. The page is the same whatever screen it's saved from: the chart is drawn again at the size the page has room for, copied, and put back before the browser next paints (`copyAt()` in `client/src/hooks/useFinishableChart.ts`). Its colours are chosen for a dark page, so on paper the greys change sides and the others get darker (`forPaper()` in `client/src/lib/export.ts`).
+
+The file is written by `PdfPage` in `client/src/lib/pdf.ts`, since a library for it would be several times the size of what's needed. The text is real, so it can be searched and copied and is sharp at any size. It's in Helvetica, which every PDF reader has, and only the chart is a picture. Helvetica here has the letters of Western Europe: accents are left off, and any other sign becomes a question mark. Nothing is sent anywhere, since the page is made in the browser.
 
 The PNG export includes a header above the chart containing: the chart's name ("Glucose Timeline", "Average Day", "Each Day" or "Two Periods Compared") with the timezone label, the average glucose value (color-coded by range), formatted start and end dates, the date range duration (hours or days), the total record count (and how many are live), and the environment label (Production or Sandbox).
 
 The chart's legend isn't in the image, so for a comparison the header has a line of dates for each period, "Solid" and "Dashed", and both averages and record counts. For each day's lines it ends with what stands out: "Thick: Thu, Dec 24, 2026 · Dashed: median of all days". A day that's picked is in the image too, without the dot on its line.
 
-Alerts and logged events are in the timeline's PNG, as its lane. The CSV and JSON have the readings only, and only those of the range on the page.
+Alerts and logged events are in the timeline's PNG, as its lane. The CSV has the readings only, and only those of the range on the page.
 
 **Header layout**: the image is as wide as the chart, so the header is fitted to that width (`layOutChartHeader` in `client/src/lib/export.ts`). On a chart about 475px or wider, which means a screen of about 565px, it takes three lines: the title with the average at the far right, the dates, and everything else, and a fourth for each day's lines. On a phone the average goes under the title, the other lines break between facts, and the image gets taller to make room. A date is never split: where one is wider than the chart, as UTC dates are on a 320px screen, the whole header is drawn slightly smaller instead. The text is measured at the moment it's drawn, so the widths are always those of the font in use, even if a web font has only just loaded or hasn't loaded at all.
 
@@ -510,7 +529,7 @@ Highlighting injects roughly one `<span>` per token, so its cost scales with the
 The viewer therefore highlights at most 60 KB, snapped to a line boundary, and shows a `Showing first N of M lines` notice. Two escape hatches keep the full payload reachable:
 
 - **Show all (plain text)** renders the entire response unhighlighted. A multi-megabyte payload stays a single text node instead of hundreds of thousands of elements, which costs a few hundred milliseconds rather than seconds.
-- **Copy** always copies the complete response, regardless of what is displayed.
+- **Copy** and **Download** always take the complete response, regardless of what is displayed. On a phone they're icons only, so the title keeps its room.
 
 Responses under the cap are unaffected — they render fully highlighted with no notice and no toggle.
 
@@ -672,7 +691,7 @@ Run the full test suite with:
 pnpm test
 ```
 
-There are 465 tests across 31 files:
+There are 525 tests across 35 files:
 
 | File | Tests | Covers |
 |------|-------|--------|
@@ -687,7 +706,7 @@ There are 465 tests across 31 files:
 | `client/src/lib/targets.test.ts` | 11 | Which target applies: switching on the hour, nights on either side of midnight, the time zone they were set in, clock changes, and a range split into day and night |
 | `client/src/lib/glucose.test.ts` | 8 | The colour bands (every low red), for the usual target and another, each band's limits in words, and `parseUtc` |
 | `client/src/lib/chartHeader.test.ts` | 13 | The PNG header's text, for one period, for two and with a note, run under a non-UTC timezone so the start and end can't silently shift by the UTC offset, and its layout: the same as ever on a wide chart, stacked on a phone, nothing overlapping, cut off or missing at any width, and the average coloured by the target |
-| `client/src/lib/glucoseStats.test.ts` | 15 | The summary's numbers: bands, mean, SD, CV, the 14-day rule for GMI, sensor coverage and gaps, and their formatting |
+| `client/src/lib/glucoseStats.test.ts` | 19 | The summary's numbers: bands, mean, SD, CV, the 14-day rule for GMI, sensor coverage and gaps, their formatting, and the words around them |
 | `client/src/lib/dayProfile.test.ts` | 16 | Percentiles, averages, the time of day on the clock being shown, the average day (its points, wrapping at midnight, blank gaps), the hourly and weekday statistics adding back up to the summary, both timezones, clock changes, and the time-of-day labels |
 | `client/src/lib/eachDay.test.ts` | 19 | Each day's line: local days in both timezones, gaps, clock changes, whole days and parts of one; every date in the row; what weekdays and weekends come to; the closest line to a pointer; and what a press or a key picks |
 | `client/src/lib/patterns.test.ts` | 44 | The patterns: which hours stand out and how they're set, highs at any hour that mustn't count as one, the 15-minute rule, missing readings, a second pattern, nights, the target at the time and clock changes; the best day; and every sentence, with its counts, hours in both timezones, notes and what it points at |
@@ -697,18 +716,22 @@ There are 465 tests across 31 files:
 | `client/src/lib/whyEmpty.test.ts` | 14 | What an empty row says: alerts that are off, limits that weren't reached, alerts that wait or haven't come through yet, and only that there were none when the settings or readings leave room for doubt |
 | `client/src/lib/chartAxis.test.ts` | 10 | Vertical range widening, tick steps, and the draw timings that start the live tail where the official line ends and the shading after both |
 | `client/src/lib/queryWindow.test.ts` | 10 | The default 24-hour window and its rounding to the minute, the quick ranges staying within Dexcom's 30 days, Sandbox windows ending at the newest reading, and the earlier period: just before the range or from a day that's picked, never running into it, and through clock changes |
-| `client/src/lib/export.test.ts` | 13 | CSV / JSON / PNG export helpers, including the `source` column, the PNG's chart text being drawn by the canvas in the page's font, its touch marks and "Now" line being left out, and the image growing to fit its header |
-| `client/src/components/finishedChart.test.ts` | 11 | On the timeline, the average day, each day's lines and the comparison: a chart told to finish is drawn whole, with the live readings and the limits still dashed, and a touch adds nothing to it but the marks the PNG leaves out. The timeline's lane keeps to the chart's own time axis, and its empty rows say why |
+| `client/src/lib/export.test.ts` | 17 | CSV / JSON / PNG export helpers, including the `source` column, the files' names, the PNG's chart text being drawn by the canvas in the page's font, its touch marks and "Now" line being left out, the image growing to fit its header, and the chart for paper: its colours and its size |
+| `client/src/lib/pdf.test.ts` | 12 | The PDF writer: a file whose parts are where its table says, one letter-size page, shapes and pictures measured from the top left, and text that's as wide as Helvetica, wrapped between words and without signs the font lacks |
+| `client/src/lib/report.test.ts` | 21 | The page to print: its numbers and words in every view, a night target, both timezones, and over 1 to 30 days with short and long texts, that nothing overlaps, runs off the page or is too small to read |
+| `client/src/hooks/useFinishableChart.test.ts` | 6 | A chart finishes when it's told to, and can be copied at another size and is then as it was, even when copying fails |
+| `client/src/components/ExportMenu.test.ts` | 7 | The download menu: what it offers in a view with a chart, a table or neither, and what each line saves; and that each raw response can be copied and downloaded |
+| `client/src/components/finishedChart.test.ts` | 15 | On the timeline, the average day, each day's lines and the comparison: a chart told to finish is drawn whole, with the live readings and the limits still dashed, it's drawn at the size it's asked for, and a touch adds nothing to it but the marks the PNG leaves out. The timeline's lane keeps to the chart's own time axis, and its empty rows say why |
 | `client/src/components/nightTarget.test.ts` | 10 | A target at night: the band steps on the hour on both charts, stays inside the plot and doesn't crowd a phone, every fill is clipped to it, a reading's colour goes by the target at its time in the tooltips and on the live card, the summary gets its day and night lines, and the table marks the night's hours |
 | `client/src/components/PatternsCard.test.ts` | 14 | The patterns card: its three tiles, a square for each day in weeks with dates where there's room, the button, and the placeholder's height; and the frames on both charts, in the right place, inside the plot, marked to stay out of the PNG, and without adding a part to the chart |
 | `client/src/components/CompareView.test.ts` | 14 | The comparison: its words, bars and table, which arrows are green, amber or grey, and the placeholder's height; its chart, with the earlier period dashed, the gaps shaded the right colour, the frames in place and marked to stay out of the PNG, and none adding a part to the chart; and the box for the earlier period's day |
-| `client/src/components/EachDayChart.test.ts` | 30 | Each day's chart: a line per day in three colours, the hours and the "Now" line, room for every reading, and nothing the PNG can't draw; the picked line, its dot and the box over it; the row of days, to the eye and to a screen reader; what it says about a day or a group; and the note for the PNG's header |
+| `client/src/components/EachDayChart.test.ts` | 32 | Each day's chart: a line per day in three colours, the hours and the "Now" line, room for every reading, and nothing the PNG can't draw; the picked line, its dot and the box over it; the row of days, to the eye and to a screen reader; what it says about a day or a group; and what it says in the PNG's header, the menu and on paper |
 | `client/src/components/ActivityView.test.ts` | 2 | The counts say why an alert has none in place of its numbers, and don't explain what couldn't be loaded |
 | `server/dexcom.credentials.test.ts` | 2 | Dexcom credentials are configured |
 | `server/auth.logout.test.ts` | 1 | Session cookie is cleared on logout |
 | `server/docs.test.ts` | 5 | Every file named in this document, the README and `DEPLOY.md` exists, the README's project layout is complete, and this table has every test file and adds up |
 
-**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **463 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
+**Two of these fail without Dexcom credentials**: both `dexcom.credentials` tests assert the `DEXCOM_*` variables are non-empty. A clean local run is therefore **523 passed / 2 failed** — treat that as the baseline rather than a regression. Nothing else needs a database or network: the router tests mock `getDb()`, the Share client tests use a scripted transport, the `dexcom.latest` tests blank the Share credentials, and the redirect tests send every request to this machine, so no test contacts Dexcom.
 
 ### 11.8 Local Development
 

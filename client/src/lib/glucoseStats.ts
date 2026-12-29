@@ -187,3 +187,33 @@ export function bandTime(fraction: number, windowMs: number): { ms: number; perD
   const perDay = windowMs >= DAY_MS;
   return { ms: fraction * (perDay ? DAY_MS : windowMs), perDay };
 }
+
+/** "24 hours", "3 days", "2.5 days". */
+export function describeWindow(ms: number): string {
+  const hours = ms / 3_600_000;
+  if (hours < 48) return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} hours`;
+  const days = hours / 24;
+  return `${Number.isInteger(days) ? days : days.toFixed(1)} days`;
+}
+
+/** One of the summary's numbers as it's shown, with up to two notes. */
+export interface SummaryStat {
+  label: string;
+  value?: string;
+  unit?: string;
+  notes: string[];
+}
+
+/** The summary's five numbers. Without one, they have no value yet. */
+export function summaryStats(s: GlucoseSummary | null): SummaryStat[] {
+  return [
+    { label: "Average", value: s ? String(Math.round(s.mean)) : undefined, unit: "mg/dL", notes: [`goal <${GLUCOSE_GOALS.meanBelow}`] },
+    { label: "GMI · est. A1C", value: s ? (s.gmi === null ? "N/A" : `${s.gmi.toFixed(1)}%`) : undefined, notes: [s?.gmi === null ? `needs ${GMI_MIN_DAYS}+ days` : `goal <${GLUCOSE_GOALS.gmiBelow}%`] },
+    { label: "Std deviation", value: s ? String(Math.round(s.sd)) : undefined, unit: "mg/dL", notes: [] },
+    { label: "CV · variability", value: s ? `${s.cv.toFixed(1)}%` : undefined, notes: [`goal ≤${GLUCOSE_GOALS.cvAtMost}%`] },
+    {
+      label: "CGM active", value: s ? formatActivePct(s.activePct) : undefined,
+      notes: [`goal ≥${GLUCOSE_GOALS.activeAtLeast}%`, s && s.longestGapMs > 1.5 * READING_INTERVAL_MS ? `longest gap ${formatDuration(s.longestGapMs)}` : "no gaps"],
+    },
+  ];
+}

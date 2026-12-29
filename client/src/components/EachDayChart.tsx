@@ -267,9 +267,14 @@ export function Tip({ reading, usual, timezone, targets, yRange: [lo, hi] }: { r
   );
 }
 
-/** What stands out in the PNG, for its header, as the legend isn't in it. */
-export const pngNote = (picked: DayLine | null, group: Group) =>
-  [picked && `Thick: ${dayName(picked.day, "short", "numeric")}`, group !== "all" && `Bright: ${group}`, `${picked ? "Dashed" : "White"}: median of all days`].filter(Boolean).join(DOT);
+/** What stands out in a picture of the chart, as the legend isn't in it. On white paper, what's light here is dark. */
+export const standsOut = (picked: DayLine | null, group: Group, isPaper = false) =>
+  [picked && `Thick: ${dayName(picked.day, "short", "numeric")}`, group !== "all" && `${isPaper ? "Darker" : "Bright"}: ${group}`, `${picked ? "Dashed" : isPaper ? "Black" : "White"}: median of all days`].filter(Boolean).join(DOT);
+
+/** The same for the PNG's header, the menu that saves it, and paper. */
+export const inWords = (picked: DayLine | null, group: Group) => ({
+  note: standsOut(picked, group), extra: picked ? "with the day you picked" : undefined, caption: `One line for each day${DOT}${standsOut(picked, group, true)}`,
+});
 
 /** Room for everything under the chart, for its loading placeholder. */
 export const BELOW_EACH_DAY = "min-h-63 sm:min-h-48 lg:min-h-36";
@@ -304,10 +309,10 @@ export const EachDayChart = forwardRef<ChartHandle, EachDayChartProps>(function 
   const now = wallClock(useNow(30_000), timezone).minute;
   // Plain characters only, so url(#id) also resolves in the exported PNG.
   const id = "each" + useId().replace(/[^A-Za-z0-9_-]/g, "");
-  const { box } = useFinishableChart(ref, points, pngNote(picked, group));
+  const { box, fit } = useFinishableChart(ref, points, inWords(picked, group));
 
   const chart = useMemo(() => (
-    <ResponsiveContainer width="100%" height="100%">
+    <ResponsiveContainer {...fit}>
       <ComposedChart data={points} margin={CLOCK_MARGIN}>
         {clockGrid()}
         <Customized component={TargetBand} spans={spans} id={id} />
@@ -320,7 +325,7 @@ export const EachDayChart = forwardRef<ChartHandle, EachDayChartProps>(function 
         <Customized component={DayLines} days={days} points={points} id={id} />
       </ComposedChart>
     </ResponsiveContainer>
-  ), [points, days, spans, lo, hi, timezone, now, id, spotlight]);
+  ), [points, days, spans, lo, hi, timezone, now, id, spotlight, fit.width]);
   const context = useMemo(() => ({ picked, reading, group, onPoint: setPointed, onPress }), [picked, reading, group, onPress]);
 
   if (!days.length) return <EmptyView>No EGV data to display</EmptyView>;

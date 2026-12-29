@@ -7,19 +7,20 @@ import { describe, expect, it, vi } from "vitest";
 import { TARGETS_DEFAULT, type GlucoseTargets } from "../../../shared/const";
 import { averageDay } from "@/lib/dayProfile";
 import { eachDay, type ClockReading, type DayLine, type Group } from "@/lib/eachDay";
+import type { ChartHandle } from "@/hooks/useFinishableChart";
 import { NOT_IN_PNG } from "@/lib/export";
 import { BAND_COLORS, getGlucoseColor } from "@/lib/glucose";
 import { MEDIAN, ZONE_COLORS } from "./clockParts";
 
-/** What the last chart drawn tells the PNG's header. */
-let note: string | undefined;
-vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: (_ref: unknown, _data: unknown, said: string) => ({ box: null, animate: true, note: (note = said) }) }));
+/** What the last chart drawn says about itself: for the PNG's header, the menu and the page to print. */
+let about: Pick<ChartHandle, "note" | "extra" | "caption">;
+vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: (_ref: unknown, _data: unknown, said: typeof about) => ((about = said), { box: null, animate: true, fit: {} }) }));
 vi.mock("recharts", async (original) => ({
   ...(await original<typeof import("recharts")>()),
   // The real one measures the page.
   ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) => cloneElement(children, { width: 900, height: 320 }),
 }));
-const { DayBars, DayFacts, DayLines, EachDayChart, Picked, pngNote, Tip } = await import("./EachDayChart");
+const { DayBars, DayFacts, DayLines, EachDayChart, inWords, Picked, standsOut, Tip } = await import("./EachDayChart");
 
 const NIGHT: GlucoseTargets = { day: { low: 80, high: 180 }, night: { low: 90, high: 150, from: 22, to: 6, timeZone: "America/Los_Angeles" } };
 
@@ -298,14 +299,23 @@ describe("the box over a reading", () => {
   });
 });
 
-describe("what the PNG's header says", () => {
+describe("what it says where its legend isn't", () => {
   const [wednesday] = eachDay(records, "local", TARGETS_DEFAULT) as [DayLine];
 
-  it("names what stands out, as the legend isn't in the image", () => {
+  it("names what stands out", () => {
     chart();
-    expect(note).toBe("White: median of all days");
-    expect(pngNote(null, "weekends")).toBe("Bright: weekends  ·  White: median of all days");
-    expect(pngNote(wednesday, "all")).toBe("Thick: Wed, Oct 7, 2026  ·  Dashed: median of all days");
-    expect(pngNote(wednesday, "weekdays")).toBe("Thick: Wed, Oct 7, 2026  ·  Bright: weekdays  ·  Dashed: median of all days");
+    expect(about).toEqual({ note: "White: median of all days", extra: undefined, caption: "One line for each day  ·  Black: median of all days" });
+    expect(standsOut(null, "weekends")).toBe("Bright: weekends  ·  White: median of all days");
+    expect(standsOut(wednesday, "all")).toBe("Thick: Wed, Oct 7, 2026  ·  Dashed: median of all days");
+    expect(standsOut(wednesday, "weekdays")).toBe("Thick: Wed, Oct 7, 2026  ·  Bright: weekdays  ·  Dashed: median of all days");
+  });
+
+  it("says that a picked day is in the image", () => {
+    expect(inWords(wednesday, "all")).toEqual({ note: standsOut(wednesday, "all"), extra: "with the day you picked", caption: "One line for each day  ·  Thick: Wed, Oct 7, 2026  ·  Dashed: median of all days" });
+  });
+
+  it("has light and dark the other way round on white paper", () => {
+    expect(standsOut(null, "weekends", true)).toBe("Darker: weekends  ·  Black: median of all days");
+    expect(standsOut(wednesday, "all", true)).toBe(standsOut(wednesday, "all"));
   });
 });

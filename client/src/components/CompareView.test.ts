@@ -12,7 +12,7 @@ import { PATTERN_COLORS } from "./SpotlightFrames";
 
 /** What the last chart drawn is made of, in order. */
 let parts: string[] = [];
-vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: () => ({ box: null, animate: false }) }));
+vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: () => ({ box: null, animate: false, fit: {} }) }));
 vi.mock("recharts", async (original) => ({
   ...(await original<typeof import("recharts")>()),
   // The real one measures the page.

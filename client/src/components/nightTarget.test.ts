@@ -11,7 +11,7 @@ import { summarizeGlucose } from "@/lib/glucoseStats";
 let width = 900;
 /** What the last chart drawn puts in its tooltip. */
 let tooltip: (at: { active: boolean; payload: Array<{ payload: object }> }) => ReactNode;
-vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: () => ({ box: null, animate: false }) }));
+vi.mock("@/hooks/useFinishableChart", () => ({ useFinishableChart: () => ({ box: null, animate: false, fit: {} }) }));
 vi.mock("recharts", async (original) => ({
   ...(await original<typeof import("recharts")>()),
   // The real one measures the page.
